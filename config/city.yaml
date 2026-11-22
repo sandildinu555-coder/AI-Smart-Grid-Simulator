@@ -1,0 +1,91 @@
+# The city is data, not code. Layout follows docs/reference_city.png, plus a data center.
+#
+# Coordinates are tiles: [col, row]. On screen (isometric view):
+#   +1 col goes down-right, +1 row goes down-left, tile [0, 0] is the top corner.
+#
+# power_kw: + pushes power INTO the grid, - draws power FROM it.
+# All power numbers are FAKE placeholders until the real models exist.
+
+# 30 x 30 tiles: the city sits in the middle with 3 tiles of open land on every side.
+map:
+  cols: 30
+  rows: 30
+
+# Straight road segments, both ends included.
+roads:
+  - [[1, 1], [28, 1]]      # ring road around the town
+  - [[1, 28], [28, 28]]
+  - [[1, 1], [1, 28]]
+  - [[28, 1], [28, 28]]
+  - [[0, 13], [29, 13]]    # main avenue: town above, homes below
+  - [[7, 0], [7, 29]]      # west avenue, past the plant
+  - [[11, 11], [28, 11]]   # civic street
+  - [[16, 1], [16, 12]]    # north street to hospital and police
+  - [[11, 14], [11, 25]]   # streets between the house blocks
+  - [[14, 14], [14, 25]]
+  - [[17, 14], [17, 25]]
+  - [[20, 14], [20, 25]]
+  - [[8, 17], [23, 17]]
+  - [[8, 20], [23, 20]]
+  - [[8, 23], [23, 23]]
+
+# tile = back (top) corner of the footprint, size = [cols, rows] it covers.
+buildings:
+  # Generation and grid
+  - {id: nuclear,     type: nuclear_plant, tile: [3, 15],  size: [4, 4], power_kw: 15000}  # placeholder size
+  - {id: substation,  type: substation,    tile: [8, 10],  size: [3, 3], power_kw: 0}
+
+  # Storage (positive when discharging)
+  - {id: flywheel,    type: flywheel,      tile: [8, 5],   size: [3, 3], power_kw: 0}
+  - {id: battery,     type: battery,       tile: [11, 5],  size: [2, 2], power_kw: 0}
+
+  # Loads
+  - {id: data_center, type: data_center,   tile: [3, 6],   size: [4, 5], power_kw: -10000}  # 10 MW in year 1
+  - {id: hospital,    type: hospital,      tile: [13, 3],  size: [3, 3], power_kw: -800}
+  - {id: police,      type: police,        tile: [17, 3],  size: [2, 2], power_kw: -60}
+  - {id: school,      type: school,        tile: [13, 9],  size: [3, 2], power_kw: -200}
+  - {id: town_hall,   type: town_hall,     tile: [18, 8],  size: [3, 2], power_kw: -80}
+  - {id: mall,        type: mall,          tile: [22, 6],  size: [4, 3], power_kw: -600}
+
+# The neighbourhood: a grid of house tiles, each standing for many homes.
+house_tiles:
+  origin: [9, 15]          # back corner of the first tile
+  grid: [5, 4]             # 5 across x 4 down = 20 tiles
+  pitch: [3, 3]            # distance between tiles: 2x2 block + 1-tile street
+  size: [2, 2]
+  homes_per_tile: 100      # 20 x 100 = 2,000 homes. "Make it 1,000 houses" = change to 50.
+  power_kw_per_home: -1.2  # fake average draw per home
+  feeder:
+    from: substation       # the neighbourhood bus starts here...
+    row: 14                # ...runs along this row, and drops down each column of tiles
+
+# Power lines: a radial tree (one path from the substation to every building).
+# Junctions are points where lines meet; [14.5, 11.5] is the center of tile [14, 11].
+# Each line is drawn as an L: from the first node along the col direction, then the row direction.
+power_lines:
+  junctions:
+    - {id: civic_school, tile: [14.5, 11.5]}
+    - {id: civic_north,  tile: [16.5, 11.5]}
+    - {id: north_end,    tile: [16.5, 4.5]}
+    - {id: civic_town,   tile: [19.5, 11.5]}
+    - {id: civic_mall,   tile: [24.0, 11.5]}
+  lines:
+    - [substation, nuclear]
+    - [substation, data_center]
+    - [substation, flywheel]
+    - [substation, battery]
+    - [substation, civic_school]
+    - [civic_school, school]
+    - [civic_school, civic_north]
+    - [civic_north, north_end]
+    - [north_end, hospital]
+    - [north_end, police]
+    - [civic_north, civic_town]
+    - [civic_town, town_hall]
+    - [civic_town, civic_mall]
+    - [civic_mall, mall]
+
+# Scenery only (no effect on the grid).
+decor:
+  tree_density: 0.35       # chance that a free grass tile gets a tree
+  tree_seed: 7             # same seed = same trees every run

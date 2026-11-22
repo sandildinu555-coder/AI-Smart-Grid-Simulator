@@ -2,20 +2,19 @@ import pygame
 
 from camera import Camera
 from simulation_clock import SimulationClock
+from smart_grid.city import HouseTile, load_city
 from solar_model import RooftopSolarModel
-from world_map import (
-    WORLD_WIDTH,
-    WORLD_HEIGHT,
-    BUILDINGS,
-    draw_world,
-    get_building_at,
-)
+from ui.city_view import CityView
 
 
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 800
 FPS = 60
 NOMINAL_FREQUENCY_HZ = 60.0
+
+DRAG_THRESHOLD = 5           # pixels a press must move before it counts as a drag
+ZOOM_PER_WHEEL_STEP = 1.15   # one scroll notch zooms 15%
+START_ZOOM_FACTOR = 1.35     # how far past "whole map" the app opens
 
 BACKGROUND = (18, 28, 42)
 HEADER_COLOUR = (12, 20, 32)
@@ -70,6 +69,13 @@ def draw_wrapped_text(screen, font, message, position, width):
     return y
 
 
+def format_power(kw):
+    """1234.5 -> '1.23 MW', 60 -> '60 kW'. Keeps the sign."""
+    if abs(kw) >= 1000:
+        return f"{kw / 1000:.2f} MW"
+    return f"{kw:.0f} kW"
+
+
 def draw_inspector(screen, font, building, solar_reading):
     panel = pygame.Rect(1070, 305, 180, 245)
 
@@ -85,28 +91,26 @@ def draw_inspector(screen, font, building, solar_reading):
     if building is None:
         draw_wrapped_text(
             screen, font,
-            "Choose SELECT, then click a building.",
+            "Click a building to inspect it. Drag to move the city, scroll to zoom.",
             (1082, 355), 155
         )
         return
 
-    rectangle = building["rect"]
+    tier = building.tier if building.tier is not None else "-"
 
     details = [
-        f"Name: {building['name']}",
-        f"Type: {building['category']}",
-        f"Solar roof: {'Yes' if building['solar'] else 'No'}",
+        building.name,
+        f"Type: {building.label}",
+        f"Shed tier: {tier}",
+        f"Power: {format_power(building.power_kw)} (fake)",
     ]
 
-    if building["category"] == "Home" and building["solar"]:
-        details.append(
-            f"PV available: "
-            f"{solar_reading['per_home_ac_kw']:.2f} kW"
-        )
+    if isinstance(building, HouseTile):
+        pv_kw = solar_reading["per_home_ac_kw"] * building.homes
+        details.append(f"Homes: {building.homes}")
+        details.append(f"PV now: {format_power(pv_kw)}")
 
-    details.append(
-        f"Map pixels: {rectangle.x}, {rectangle.y}"
-    )
+    details.append(f"Tile: {building.col}, {building.row}")
 
     y = 355
 
@@ -117,12 +121,8 @@ def draw_inspector(screen, font, building, solar_reading):
         y += 5
 
 
-def draw_solar_summary(
-    screen,
-    font,
-    solar_reading,
-    solar_home_count,
-):
+def draw_grid_summary(screen, font, balance, total_homes):
+    """Supply, demand and the mismatch dP = sum of every building's power_kw."""
     panel = pygame.Rect(1070, 565, 180, 145)
 
     pygame.draw.rect(
@@ -130,26 +130,35 @@ def draw_solar_summary(
     )
 
     draw_text(
-        screen, font, "ROOFTOP SOLAR",
+        screen, font, "GRID (FAKE DATA)",
         (1082, 578), SOLAR_COLOUR
     )
 
     draw_text(
         screen, font,
-        f"{solar_reading['ac_power_kw']:.1f} kW available",
-        (1082, 610)
+        f"Supply: {format_power(balance['supply_kw'])}",
+        (1082, 605)
     )
 
     draw_text(
         screen, font,
-        f"Cloud: {solar_reading['cloud_cover_percent']:.0f}%",
-        (1082, 640), MUTED_COLOUR
+        f"Demand: {format_power(balance['demand_kw'])}",
+        (1082, 630)
+    )
+
+    delta = balance["delta_kw"]
+    delta_colour = (120, 220, 140) if delta >= 0 else (240, 110, 110)
+
+    draw_text(
+        screen, font,
+        f"dP: {'+' if delta >= 0 else ''}{format_power(delta)}",
+        (1082, 655), delta_colour
     )
 
     draw_text(
         screen, font,
-        f"Solar homes: {solar_home_count}",
-        (1082, 670), MUTED_COLOUR
+        f"Homes: {total_homes:,}",
+        (1082, 680), MUTED_COLOUR
     )
 
 
@@ -164,18 +173,11 @@ def main():
     frame_clock = pygame.time.Clock()
     simulation_clock = SimulationClock()
 
-    # Count the solar-equipped homes in the actual map.
-    solar_home_count = sum(
-        1
-        for building in BUILDINGS
-        if (
-            building["category"] == "Home"
-            and building["solar"]
-        )
-    )
+    # The city comes from config/city.yaml; the view only draws it.
+    city = load_city()
 
     solar_model = RooftopSolarModel(
-        home_count=solar_home_count
+        home_count=city.total_homes
     )
     cloud_cover_percent = 0.0
 
@@ -184,16 +186,15 @@ def main():
     small_font = pygame.font.Font(None, 22)
     map_font = pygame.font.Font(None, 18)
 
+    city_view = CityView(city, map_font)
+
     # Navigation
     city_button = pygame.Rect(520, 20, 140, 44)
     graphs_button = pygame.Rect(675, 20, 140, 44)
 
     # Map and toolbar
     content_rectangle = pygame.Rect(20, 100, 1240, 630)
-    map_viewport = pygame.Rect(175, 110, 880, 600)
-
-    select_button = pygame.Rect(35, 110, 115, 44)
-    pan_button = pygame.Rect(35, 165, 115, 44)
+    map_viewport = pygame.Rect(30, 110, 1025, 600)
 
     zoom_out_button = pygame.Rect(1080, 110, 70, 44)
     zoom_in_button = pygame.Rect(1170, 110, 70, 44)
@@ -213,17 +214,48 @@ def main():
 
     camera = Camera(
         map_viewport,
-        WORLD_WIDTH,
-        WORLD_HEIGHT,
+        city_view.world_width,
+        city_view.world_height,
     )
 
+    # Open zoomed in on the middle, so the city (not the empty land
+    # around it) fills the window. Home still shows the whole map.
+    camera.zoom_at(START_ZOOM_FACTOR, map_viewport.center)
+
     current_view = "city"
-    current_tool = "select"
     selected_building = None
 
     controls_open = False
-    dragging = False
     running = True
+
+    # Mouse dragging: hold any button on the map and move to pan.
+    # A press that moves less than DRAG_THRESHOLD pixels counts as a click.
+    dragging = False          # a mouse button is held down on the map
+    drag_moved = False        # it has moved far enough to be a drag
+    drag_button = None        # which button started it (1 left, 2 middle, 3 right)
+    press_position = (0, 0)   # where the button went down
+    last_drag_position = (0, 0)
+
+    def over_map(position):
+        """True if a window point is on the map and not under the controls popup."""
+        return (
+            current_view == "city"
+            and map_viewport.collidepoint(position)
+            and not (controls_open and controls_panel.collidepoint(position))
+        )
+
+    def set_cursor(cursor):
+        try:
+            pygame.mouse.set_system_cursor(cursor)
+        except pygame.error:
+            pass   # some platforms (e.g. headless) have no system cursors
+
+    def stop_dragging():
+        nonlocal dragging, drag_moved, drag_button
+        dragging = False
+        drag_moved = False
+        drag_button = None
+        set_cursor(pygame.SYSTEM_CURSOR_ARROW)
 
     while running:
         real_seconds = frame_clock.tick(FPS) / 1000.0
@@ -237,7 +269,7 @@ def main():
                 running = False
 
             elif event.type == pygame.WINDOWFOCUSLOST:
-                dragging = False
+                stop_dragging()
 
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
@@ -249,18 +281,35 @@ def main():
                 elif (
                     event.key == pygame.K_HOME
                     and current_view == "city"
-                    and not controls_open
                 ):
                     camera.fit_map()
 
             elif event.type == pygame.MOUSEBUTTONUP:
-                if event.button == 1:
-                    dragging = False
+                if dragging and event.button == drag_button:
+                    # Left press that never turned into a drag = a click: select.
+                    if event.button == 1 and not drag_moved:
+                        world_position = camera.screen_to_world(event.pos)
+                        selected_building = city_view.building_at(
+                            world_position
+                        )
+
+                    stop_dragging()
 
             elif event.type == pygame.MOUSEBUTTONDOWN:
-                if event.button == 1:
-                    dragging = False
+                # Buttons 4 and 5 are the old-style scroll wheel; MOUSEWHEEL handles it.
+                if (
+                    event.button in (1, 2, 3)
+                    and not dragging
+                    and over_map(event.pos)
+                ):
+                    # Might become a drag (pan) or stay a click (select).
+                    dragging = True
+                    drag_moved = False
+                    drag_button = event.button
+                    press_position = event.pos
+                    last_drag_position = event.pos
 
+                elif event.button == 1:
                     if (
                         controls_open
                         and close_controls_button.collidepoint(event.pos)
@@ -324,63 +373,46 @@ def main():
                     elif graphs_button.collidepoint(event.pos):
                         current_view = "graphs"
 
-                    elif current_view == "city":
-                        if select_button.collidepoint(event.pos):
-                            current_tool = "select"
+                    elif (
+                        current_view == "city"
+                        and not controls_open
+                        and zoom_in_button.collidepoint(event.pos)
+                    ):
+                        camera.zoom_at(1.2, map_viewport.center)
 
-                        elif pan_button.collidepoint(event.pos):
-                            current_tool = "pan"
-
-                        elif (
-                            not controls_open
-                            and zoom_in_button.collidepoint(event.pos)
-                        ):
-                            camera.zoom_at(
-                                1.2, map_viewport.center
-                            )
-
-                        elif (
-                            not controls_open
-                            and zoom_out_button.collidepoint(event.pos)
-                        ):
-                            camera.zoom_at(
-                                1 / 1.2,
-                                map_viewport.center,
-                            )
-
-                        elif (
-                            not controls_open
-                            and map_viewport.collidepoint(event.pos)
-                        ):
-                            if current_tool == "pan":
-                                dragging = True
-
-                            elif current_tool == "select":
-                                world_position = (
-                                    camera.screen_to_world(event.pos)
-                                )
-                                selected_building = get_building_at(
-                                    world_position
-                                )
+                    elif (
+                        current_view == "city"
+                        and not controls_open
+                        and zoom_out_button.collidepoint(event.pos)
+                    ):
+                        camera.zoom_at(1 / 1.2, map_viewport.center)
 
             elif event.type == pygame.MOUSEMOTION:
-                if (
-                    dragging
-                    and current_view == "city"
-                    and not controls_open
-                ):
-                    camera.pan(event.rel)
+                if dragging:
+                    if not drag_moved:
+                        dx = event.pos[0] - press_position[0]
+                        dy = event.pos[1] - press_position[1]
+
+                        if dx * dx + dy * dy >= DRAG_THRESHOLD ** 2:
+                            drag_moved = True
+                            set_cursor(pygame.SYSTEM_CURSOR_SIZEALL)
+
+                    if drag_moved:
+                        # Move the map by how far the mouse moved since last time,
+                        # so the city sticks to the cursor like paper on a desk.
+                        camera.pan((
+                            event.pos[0] - last_drag_position[0],
+                            event.pos[1] - last_drag_position[1],
+                        ))
+                        last_drag_position = event.pos
 
             elif event.type == pygame.MOUSEWHEEL:
                 mouse_position = pygame.mouse.get_pos()
 
-                if (
-                    current_view == "city"
-                    and not controls_open
-                    and map_viewport.collidepoint(mouse_position)
-                ):
+                if over_map(mouse_position):
+                    # Zoom toward the point under the cursor.
                     camera.zoom_at(
-                        1.15 ** event.y,
+                        ZOOM_PER_WHEEL_STEP ** event.y,
                         mouse_position,
                     )
 
@@ -457,21 +489,10 @@ def main():
         # ------------------------------------------
 
         if current_view == "city":
-            draw_world(
+            city_view.draw(
                 screen,
                 camera,
-                map_font,
                 selected_building,
-            )
-
-            draw_button(
-                screen, font, select_button,
-                "SELECT", current_tool == "select"
-            )
-
-            draw_button(
-                screen, font, pan_button,
-                "PAN", current_tool == "pan"
             )
 
             draw_button(
@@ -501,11 +522,11 @@ def main():
                 solar_reading,
             )
 
-            draw_solar_summary(
+            draw_grid_summary(
                 screen,
                 small_font,
-                solar_reading,
-                solar_home_count,
+                city.balance_kw(),
+                city.total_homes,
             )
 
         else:
@@ -621,7 +642,7 @@ def main():
             screen,
             small_font,
             f"US reference: {NOMINAL_FREQUENCY_HZ:.1f} Hz"
-            " | Wheel: Zoom | Pan + Drag: Move"
+            " | Drag: Move | Wheel: Zoom | Click: Inspect"
             " | Space: Pause | Home: Fit | Esc: Exit",
             (25, 755),
             MUTED_COLOUR,
