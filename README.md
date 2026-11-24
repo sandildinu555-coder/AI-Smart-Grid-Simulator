@@ -21,6 +21,8 @@ python -m venv .venv
 pip install -r requirements.txt
 pip install -e .
 python scripts/build_dataset.py      # once: downloads ~125 MB of NASA and ERCOT data, ~5 min
+python scripts/train_demand.py       # once: the demand model the sliders and generate mode need
+python scripts/train_weather.py      # once: the LSTM weather generator and its judge (~13 min)
 python app.py
 ```
 
@@ -30,10 +32,11 @@ python app.py
 | Command | What it does |
 | --- | --- |
 | `python app.py` | the app (replays summer 2024 from the start) |
+| `python app.py --weather analog` | the app on a generated year (`analog` or `lstm`; Control Panel: REAL / ANALOG / LSTM) |
 | `python scripts/build_dataset.py` | rebuilds the Dream City dataset in `data_for_city/processed/` |
 | `python scripts/validate_dataset.py` | checks the dataset against real-world benchmarks |
 | `python scripts/train_demand.py` | retrains the demand model into `models/` |
-| `python scripts/train_weather.py` | retrains the weather generator into `models/` |
+| `python scripts/train_weather.py` | retrains the LSTM weather generator into `models/` and judges both generators against 2024 |
 | `pytest` | runs every test |
 
 ## Folder map
@@ -48,7 +51,8 @@ scripts/                        build_dataset, validate_dataset, train_demand, t
 src/smart_grid/                 the engine side: never imports Pygame
   core/                         site, clock, astronomy, sky, conditions, clouds, city, network
   solar/                        rooftop_solar.py: the PVWatts/SAM chain for every home
-  virtual_city_engine/          house_tiles, demand_model, weather_generator, engine
+  virtual_city_engine/          house_tiles, demand_model, engine, and the weather generators:
+                                weather_generator (analog days), weather_lstm, weather_statistics
   grid_brain/                   empty placeholder for the grid brain (built later)
 ui/                             camera and every drawing file (Pygame)
 tests/                          mirrors src/, ui/ and scripts/

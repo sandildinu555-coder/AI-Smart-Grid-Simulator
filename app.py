@@ -4,7 +4,8 @@ The Pygame window only draws. Everything it shows comes from the engine side
 (src/smart_grid): the Virtual City Engine (weather, every house tile's demand,
 rooftop solar and net load, the facilities, supply and dP), the sky, and the
 city layout in config/city.yaml. The Control Panel sliders become engine
-overrides, so demand reacts through the demand model.
+overrides, so demand reacts through the demand model. Its REAL / GENERATED
+switch picks the weather: Houston's real hours, or a generated year (step 5).
 """
 
 import argparse
@@ -23,6 +24,7 @@ from smart_grid.core.site import load_site, load_start_time
 from smart_grid.core.sky import SkyModel
 from smart_grid.core.conditions import cloud_percent, rain_mm_h, temperature_c, wind_m_s
 from smart_grid.virtual_city_engine.engine import VirtualCityEngine
+from smart_grid.virtual_city_engine.weather_generator import GeneratedWeather, load_weather_generator
 from ui.city_view import CityView
 from ui.control_panel import ControlPanel
 from ui.lighting import Lighting
@@ -216,7 +218,7 @@ def draw_grid_summary(screen, font, state, total_homes):
     )
 
 
-def main(max_frames=None, screenshot=None, view="city", select=None, start=None):
+def main(max_frames=None, screenshot=None, view="city", select=None, start=None, weather_source="replay"):
     """Run the app.
 
     max_frames  stop after that many frames (start-up checks)
@@ -224,6 +226,7 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
     view        open on "city", "graphs" or "control"
     select      a building id to select at start, e.g. "homes_07"
     start       a local start time instead of config/city.yaml's, e.g. "2024-07-08 08:00"
+    weather_source  "replay" (real 2022-2024 hours), or a generated year: "analog" or "lstm"
     """
     # Where and when: Dream City, Houston, on a real calendar (config/city.yaml).
     site = load_site()
@@ -285,6 +288,57 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
     font = pygame.font.Font(None, 28)
     small_font = pygame.font.Font(None, 22)
     map_font = pygame.font.Font(None, 18)
+
+    # The engine's weather (the Control Panel's REAL / ANALOG / LSTM switch):
+    # "replay" = Houston's real hours; "analog" or "lstm" = a generated year from
+    # that generator. Each generator is built the first time it's picked; each
+    # generated year is made the first time the clock enters it, with a message.
+    notice = None             # a short message shown in the footer
+    weather_choice = "replay"
+    generators = {}           # "analog" / "lstm" -> GeneratedWeather
+
+    def show_busy(message):
+        """Draw a 'please wait' box now: the slow step that follows blocks the window."""
+        box = pygame.Rect(0, 0, 720, 70)
+        box.center = (WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2)
+        pygame.draw.rect(screen, HEADER_COLOUR, box, border_radius=12)
+        pygame.draw.rect(screen, ACCENT_COLOUR, box, 2, border_radius=12)
+        draw_centered_text(screen, small_font, message, box.center)
+        pygame.display.flip()
+        pygame.event.pump()
+
+    def prepare_year(now_utc):
+        """Generate the clock's year before a frame needs it (with a message)."""
+        year = GeneratedWeather.year_of(now_utc)
+        if not engine.generator.has_year(year):
+            show_busy(f"Generating {year}'s weather ({engine.generator.label}): a few seconds...")
+            engine.generator.year(year)
+
+    def switch_weather(choice):
+        """choice: "replay", "analog" or "lstm"."""
+        nonlocal notice, weather_choice
+        if choice == weather_choice:
+            return
+        if choice == "replay":
+            engine.set_mode("replay")
+        else:
+            show_busy("Loading the demand model and the weather generator...")
+            if engine.demand_model is None:
+                notice = "Generated weather needs the demand model: run  python scripts/train_demand.py"
+                return
+            if choice not in generators:
+                try:
+                    generators[choice] = load_weather_generator(engine.table, site, kind=choice,
+                                                                clear_w_m2=engine.replay.clear_w_m2)
+                except FileNotFoundError:
+                    notice = "The LSTM isn't trained yet: run  python scripts/train_weather.py  (ANALOG works now)"
+                    return
+            engine.use_generator(generators[choice])
+            prepare_year(simulation_clock.now_utc)
+            engine.set_mode("generate")
+        weather_choice = choice
+        live.base = engine.base_weather()          # AUTO sliders follow the new weather
+        notice = None
 
     city_view = CityView(city, map_font)
     sky_panel = SkyPanel(font, map_font)
@@ -385,6 +439,9 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
         current = live.controls.cloud if live.controls.cloud is not None else 0.0
         live.controls.set("cloud", current + step)
 
+    if weather_source != "replay":
+        switch_weather(weather_source)
+
     frames = 0
     while running:
         real_seconds = frame_clock.tick(FPS) / 1000.0
@@ -402,7 +459,8 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
                 continue
 
             # The Control Panel's own buttons and sliders come first.
-            if current_view == "control" and control_panel.handle_event(event, simulation_clock, live):
+            if current_view == "control" and control_panel.handle_event(event, simulation_clock, live,
+                                                                        switch_weather):
                 continue
 
             if event.type == pygame.WINDOWFOCUSLOST:
@@ -577,8 +635,10 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
 
         simulation_clock.update(real_seconds)
         now_utc = simulation_clock.now_utc
+        if engine.mode == "generate":
+            prepare_year(now_utc)                 # the clock may have entered a new year
 
-        # The weather right now: the engine's real Houston hour plus the Control Panel sliders.
+        # The weather right now: the engine's hour (real or generated) plus the Control Panel sliders.
         conditions = live.step(now_utc)
         moon = moon_state(now_utc, site)
 
@@ -639,8 +699,13 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
 
         draw_text(
             screen, title_font,
-            "DREAM CITY", (25, 27)
+            "DREAM CITY", (25, 22)
         )
+        # Which weather the engine runs on: real hours or a generated year.
+        if state.mode == "generate":
+            draw_text(screen, map_font, f"GENERATED: {engine.generator.label}", (27, 54), ACCENT_COLOUR)
+        else:
+            draw_text(screen, map_font, "REAL weather: Houston 2022-2024", (27, 54), MUTED_COLOUR)
 
         draw_button(screen, font, city_button, "CITY", current_view == "city")
         draw_button(screen, font, graphs_button, "GRAPHS", current_view == "graphs")
@@ -672,8 +737,7 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
         draw_text(
             screen, small_font,
             f"Supply {format_power(state.supply_kw)}  |  Demand {format_power(state.total_demand_kw)}  |  "
-            f"dP {'+' if delta >= 0 else ''}{format_power(delta)}"
-            + ("" if state.mode == "replay" else "  |  GENERATED"),
+            f"dP {'+' if delta >= 0 else ''}{format_power(delta)}",
             (848, 60), (120, 220, 140) if delta >= 0 else (240, 110, 110)
         )
 
@@ -755,7 +819,9 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
             )
 
         elif current_view == "control":
-            control_panel.draw(screen, simulation_clock, live, conditions, state, engine.fleet)
+            control_panel.draw(screen, simulation_clock, live, conditions, state, engine.fleet,
+                               weather_choice=weather_choice,
+                               weather_label=engine.generator.label if engine.generator else None)
 
         else:
             draw_text(
@@ -884,15 +950,18 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None)
         # Footer and completed frame
         # ------------------------------------------
 
-        draw_text(
-            screen,
-            small_font,
-            f"US reference: {NOMINAL_FREQUENCY_HZ:.1f} Hz"
-            " | Drag: Move | Wheel: Zoom | Click: Inspect"
-            " | Space: Pause | Home: Fit | Esc: Exit",
-            (25, 755),
-            MUTED_COLOUR,
-        )
+        if notice:
+            draw_text(screen, small_font, notice, (25, 755), (240, 180, 90))
+        else:
+            draw_text(
+                screen,
+                small_font,
+                f"US reference: {NOMINAL_FREQUENCY_HZ:.1f} Hz"
+                " | Drag: Move | Wheel: Zoom | Click: Inspect"
+                " | Space: Pause | Home: Fit | Esc: Exit",
+                (25, 755),
+                MUTED_COLOUR,
+            )
 
         pygame.display.flip()
 
@@ -910,5 +979,8 @@ if __name__ == "__main__":
     parser.add_argument("--view", default="city", choices=["city", "graphs", "control"])
     parser.add_argument("--select", help="a building id to select at start, e.g. homes_07")
     parser.add_argument("--start", help='local start time, e.g. "2024-07-08 08:00"')
+    parser.add_argument("--weather", default="replay", choices=["replay", "analog", "lstm"],
+                        help="start on the real hours (replay) or a year generated by analog days or the LSTM")
     arguments = parser.parse_args()
-    sys.exit(main(arguments.frames, arguments.screenshot, arguments.view, arguments.select, arguments.start))
+    sys.exit(main(arguments.frames, arguments.screenshot, arguments.view, arguments.select, arguments.start,
+                  arguments.weather))

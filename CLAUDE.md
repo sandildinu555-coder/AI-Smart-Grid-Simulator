@@ -200,7 +200,7 @@ Smart Grid Simulator/
 ├── src/smart_grid/
 │   ├── core/                   # site, clock, astronomy, sky, conditions, clouds, city, network
 │   ├── solar/                  # rooftop_solar.py
-│   ├── virtual_city_engine/    # house_tiles, demand_model, weather_generator, engine
+│   ├── virtual_city_engine/    # house_tiles, demand_model, engine, weather_generator, weather_lstm, weather_statistics
 │   └── grid_brain/             # the brain (built later)
 ├── ui/                         # Pygame: camera and every drawing file
 ├── tests/                      # mirrors src/, ui/ and scripts/

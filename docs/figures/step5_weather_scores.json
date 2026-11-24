@@ -1,0 +1,1712 @@
+{
+  "protocol": "select epochs on 2022->2023 next-hour NLL; judge 2022-only generators on 2023; refit on 2022-2023; judge once on 2024",
+  "members": 20,
+  "seed": 2026,
+  "selection": {
+    "hidden": 64,
+    "best_epoch": 158,
+    "history": [
+      {
+        "epoch": 1,
+        "train_nll": 8.624153057734171,
+        "val_nll": 8.147494316101074
+      },
+      {
+        "epoch": 2,
+        "train_nll": 6.741234699885051,
+        "val_nll": 6.67816162109375
+      },
+      {
+        "epoch": 3,
+        "train_nll": 4.8653817772865295,
+        "val_nll": 4.957273960113525
+      },
+      {
+        "epoch": 4,
+        "train_nll": 3.4462715784708657,
+        "val_nll": 3.4950804710388184
+      },
+      {
+        "epoch": 5,
+        "train_nll": 2.6034724513689675,
+        "val_nll": 3.0293757915496826
+      },
+      {
+        "epoch": 6,
+        "train_nll": 2.000644018252691,
+        "val_nll": 2.70434308052063
+      },
+      {
+        "epoch": 7,
+        "train_nll": 1.5703673958778381,
+        "val_nll": 2.0584819316864014
+      },
+      {
+        "epoch": 8,
+        "train_nll": 1.0107675939798355,
+        "val_nll": 1.5689630508422852
+      },
+      {
+        "epoch": 9,
+        "train_nll": 0.7630271712938944,
+        "val_nll": 1.5281124114990234
+      },
+      {
+        "epoch": 10,
+        "train_nll": 0.5254430373509725,
+        "val_nll": 1.1557884216308594
+      },
+      {
+        "epoch": 11,
+        "train_nll": 0.3929496432344119,
+        "val_nll": 1.0058765411376953
+      },
+      {
+        "epoch": 12,
+        "train_nll": 0.07458747054139774,
+        "val_nll": 0.8906476497650146
+      },
+      {
+        "epoch": 13,
+        "train_nll": -0.051670515133688845,
+        "val_nll": 0.6996667981147766
+      },
+      {
+        "epoch": 14,
+        "train_nll": -0.1318092585230867,
+        "val_nll": 0.614468514919281
+      },
+      {
+        "epoch": 15,
+        "train_nll": -0.23081669335563978,
+        "val_nll": 0.48283955454826355
+      },
+      {
+        "epoch": 16,
+        "train_nll": -0.2703369992474715,
+        "val_nll": 0.40894225239753723
+      },
+      {
+        "epoch": 17,
+        "train_nll": -0.4114515654121836,
+        "val_nll": 0.11607788503170013
+      },
+      {
+        "epoch": 18,
+        "train_nll": -0.8088411713639895,
+        "val_nll": -0.2201482355594635
+      },
+      {
+        "epoch": 19,
+        "train_nll": -1.0535945494969685,
+        "val_nll": -0.36721116304397583
+      },
+      {
+        "epoch": 20,
+        "train_nll": -1.3794158001740773,
+        "val_nll": -0.5978468656539917
+      },
+      {
+        "epoch": 21,
+        "train_nll": -1.5285368859767914,
+        "val_nll": -0.7860351204872131
+      },
+      {
+        "epoch": 22,
+        "train_nll": -1.400120884180069,
+        "val_nll": -0.8243896961212158
+      },
+      {
+        "epoch": 23,
+        "train_nll": -1.6900523404280345,
+        "val_nll": -0.8300069570541382
+      },
+      {
+        "epoch": 24,
+        "train_nll": -1.8456171850363414,
+        "val_nll": -1.1942838430404663
+      },
+      {
+        "epoch": 25,
+        "train_nll": -2.03070937593778,
+        "val_nll": -1.351805329322815
+      },
+      {
+        "epoch": 26,
+        "train_nll": -2.0705575148264566,
+        "val_nll": -1.3574579954147339
+      },
+      {
+        "epoch": 27,
+        "train_nll": -2.2277983824412027,
+        "val_nll": -1.4608230590820312
+      },
+      {
+        "epoch": 28,
+        "train_nll": -2.35687647263209,
+        "val_nll": -1.5673775672912598
+      },
+      {
+        "epoch": 29,
+        "train_nll": -2.4873869021733603,
+        "val_nll": -1.6511497497558594
+      },
+      {
+        "epoch": 30,
+        "train_nll": -2.2315851946671805,
+        "val_nll": -1.4128384590148926
+      },
+      {
+        "epoch": 31,
+        "train_nll": -2.4082494378089905,
+        "val_nll": -1.7155290842056274
+      },
+      {
+        "epoch": 32,
+        "train_nll": -2.5863060355186462,
+        "val_nll": -1.861437201499939
+      },
+      {
+        "epoch": 33,
+        "train_nll": -2.5181193351745605,
+        "val_nll": -1.814693570137024
+      },
+      {
+        "epoch": 34,
+        "train_nll": -2.649970293045044,
+        "val_nll": -1.5876132249832153
+      },
+      {
+        "epoch": 35,
+        "train_nll": -2.7391770283381143,
+        "val_nll": -1.9688087701797485
+      },
+      {
+        "epoch": 36,
+        "train_nll": -2.846384048461914,
+        "val_nll": -1.94767427444458
+      },
+      {
+        "epoch": 37,
+        "train_nll": -2.974143366018931,
+        "val_nll": -2.063875436782837
+      },
+      {
+        "epoch": 38,
+        "train_nll": -3.0382842222849527,
+        "val_nll": -2.1270205974578857
+      },
+      {
+        "epoch": 39,
+        "train_nll": -2.926411430040995,
+        "val_nll": -1.8817646503448486
+      },
+      {
+        "epoch": 40,
+        "train_nll": -2.9858892361323037,
+        "val_nll": -2.258061170578003
+      },
+      {
+        "epoch": 41,
+        "train_nll": -3.0948528051376343,
+        "val_nll": -2.252624988555908
+      },
+      {
+        "epoch": 42,
+        "train_nll": -3.179119348526001,
+        "val_nll": -2.365215539932251
+      },
+      {
+        "epoch": 43,
+        "train_nll": -3.2784937620162964,
+        "val_nll": -2.2692720890045166
+      },
+      {
+        "epoch": 44,
+        "train_nll": -3.3021931052207947,
+        "val_nll": -2.240561008453369
+      },
+      {
+        "epoch": 45,
+        "train_nll": -3.276411473751068,
+        "val_nll": -2.3734028339385986
+      },
+      {
+        "epoch": 46,
+        "train_nll": -3.4424178997675576,
+        "val_nll": -2.367852210998535
+      },
+      {
+        "epoch": 47,
+        "train_nll": -3.53739062945048,
+        "val_nll": -2.080461263656616
+      },
+      {
+        "epoch": 48,
+        "train_nll": -3.328483283519745,
+        "val_nll": -2.459752082824707
+      },
+      {
+        "epoch": 49,
+        "train_nll": -3.259354571501414,
+        "val_nll": -2.366469383239746
+      },
+      {
+        "epoch": 50,
+        "train_nll": -3.4341638882954917,
+        "val_nll": -2.5452442169189453
+      },
+      {
+        "epoch": 51,
+        "train_nll": -3.7030096650123596,
+        "val_nll": -2.183481216430664
+      },
+      {
+        "epoch": 52,
+        "train_nll": -3.5633016427357993,
+        "val_nll": -2.540558338165283
+      },
+      {
+        "epoch": 53,
+        "train_nll": -3.520440479119619,
+        "val_nll": -2.5620572566986084
+      },
+      {
+        "epoch": 54,
+        "train_nll": -3.604520320892334,
+        "val_nll": -2.520282030105591
+      },
+      {
+        "epoch": 55,
+        "train_nll": -3.6385565400123596,
+        "val_nll": -2.600111722946167
+      },
+      {
+        "epoch": 56,
+        "train_nll": -3.6735666195551553,
+        "val_nll": -2.669564723968506
+      },
+      {
+        "epoch": 57,
+        "train_nll": -3.7190001408259072,
+        "val_nll": -2.597071647644043
+      },
+      {
+        "epoch": 58,
+        "train_nll": -3.792176922162374,
+        "val_nll": -2.6187257766723633
+      },
+      {
+        "epoch": 59,
+        "train_nll": -3.6700543761253357,
+        "val_nll": -2.6552650928497314
+      },
+      {
+        "epoch": 60,
+        "train_nll": -3.8311785658200583,
+        "val_nll": -2.675889253616333
+      },
+      {
+        "epoch": 61,
+        "train_nll": -3.808954040209452,
+        "val_nll": -2.7012243270874023
+      },
+      {
+        "epoch": 62,
+        "train_nll": -3.65434197584788,
+        "val_nll": -2.6104648113250732
+      },
+      {
+        "epoch": 63,
+        "train_nll": -3.9177467823028564,
+        "val_nll": -2.6903223991394043
+      },
+      {
+        "epoch": 64,
+        "train_nll": -3.880378007888794,
+        "val_nll": -2.7567193508148193
+      },
+      {
+        "epoch": 65,
+        "train_nll": -3.924860636393229,
+        "val_nll": -2.6067752838134766
+      },
+      {
+        "epoch": 66,
+        "train_nll": -3.892861068248749,
+        "val_nll": -2.7902510166168213
+      },
+      {
+        "epoch": 67,
+        "train_nll": -3.678315579891205,
+        "val_nll": -2.8635408878326416
+      },
+      {
+        "epoch": 68,
+        "train_nll": -3.808143397172292,
+        "val_nll": -2.5377197265625
+      },
+      {
+        "epoch": 69,
+        "train_nll": -3.8692844907442727,
+        "val_nll": -2.8439369201660156
+      },
+      {
+        "epoch": 70,
+        "train_nll": -3.903309086958567,
+        "val_nll": -2.9256134033203125
+      },
+      {
+        "epoch": 71,
+        "train_nll": -4.112046003341675,
+        "val_nll": -2.7869105339050293
+      },
+      {
+        "epoch": 72,
+        "train_nll": -4.10197776556015,
+        "val_nll": -2.657264471054077
+      },
+      {
+        "epoch": 73,
+        "train_nll": -3.979790906111399,
+        "val_nll": -2.876112699508667
+      },
+      {
+        "epoch": 74,
+        "train_nll": -4.249608198801677,
+        "val_nll": -2.921663284301758
+      },
+      {
+        "epoch": 75,
+        "train_nll": -4.14070584376653,
+        "val_nll": -2.798752546310425
+      },
+      {
+        "epoch": 76,
+        "train_nll": -4.0921949942906695,
+        "val_nll": -2.884887456893921
+      },
+      {
+        "epoch": 77,
+        "train_nll": -4.1018940806388855,
+        "val_nll": -2.9083845615386963
+      },
+      {
+        "epoch": 78,
+        "train_nll": -4.217908223470052,
+        "val_nll": -2.6352717876434326
+      },
+      {
+        "epoch": 79,
+        "train_nll": -4.160241822401683,
+        "val_nll": -2.834866762161255
+      },
+      {
+        "epoch": 80,
+        "train_nll": -4.2833670775095625,
+        "val_nll": -2.9110143184661865
+      },
+      {
+        "epoch": 81,
+        "train_nll": -4.326015571753184,
+        "val_nll": -2.8093461990356445
+      },
+      {
+        "epoch": 82,
+        "train_nll": -4.175953368345897,
+        "val_nll": -2.9522249698638916
+      },
+      {
+        "epoch": 83,
+        "train_nll": -4.244353731473287,
+        "val_nll": -2.81484317779541
+      },
+      {
+        "epoch": 84,
+        "train_nll": -4.32339761654536,
+        "val_nll": -2.9467601776123047
+      },
+      {
+        "epoch": 85,
+        "train_nll": -4.442471981048584,
+        "val_nll": -3.0868232250213623
+      },
+      {
+        "epoch": 86,
+        "train_nll": -4.39952798684438,
+        "val_nll": -3.1206653118133545
+      },
+      {
+        "epoch": 87,
+        "train_nll": -4.237878123919169,
+        "val_nll": -2.3886241912841797
+      },
+      {
+        "epoch": 88,
+        "train_nll": -4.070875446001689,
+        "val_nll": -2.982527256011963
+      },
+      {
+        "epoch": 89,
+        "train_nll": -4.173426369825999,
+        "val_nll": -2.9644389152526855
+      },
+      {
+        "epoch": 90,
+        "train_nll": -4.317405660947164,
+        "val_nll": -2.8846616744995117
+      },
+      {
+        "epoch": 91,
+        "train_nll": -4.171103854974111,
+        "val_nll": -3.069857358932495
+      },
+      {
+        "epoch": 92,
+        "train_nll": -4.379713853200276,
+        "val_nll": -3.0984725952148438
+      },
+      {
+        "epoch": 93,
+        "train_nll": -4.354426602522532,
+        "val_nll": -2.6913769245147705
+      },
+      {
+        "epoch": 94,
+        "train_nll": -4.0267467101414995,
+        "val_nll": -2.9462392330169678
+      },
+      {
+        "epoch": 95,
+        "train_nll": -4.2394022941589355,
+        "val_nll": -3.132704734802246
+      },
+      {
+        "epoch": 96,
+        "train_nll": -4.351945082346599,
+        "val_nll": -3.105393171310425
+      },
+      {
+        "epoch": 97,
+        "train_nll": -4.503718654314677,
+        "val_nll": -2.9357924461364746
+      },
+      {
+        "epoch": 98,
+        "train_nll": -4.493277629216512,
+        "val_nll": -2.825221061706543
+      },
+      {
+        "epoch": 99,
+        "train_nll": -4.284400979677836,
+        "val_nll": -2.7744154930114746
+      },
+      {
+        "epoch": 100,
+        "train_nll": -4.3650243282318115,
+        "val_nll": -3.1094164848327637
+      },
+      {
+        "epoch": 101,
+        "train_nll": -4.378535668055217,
+        "val_nll": -3.17702579498291
+      },
+      {
+        "epoch": 102,
+        "train_nll": -4.639081001281738,
+        "val_nll": -3.000776767730713
+      },
+      {
+        "epoch": 103,
+        "train_nll": -4.5291874806086225,
+        "val_nll": -3.0597267150878906
+      },
+      {
+        "epoch": 104,
+        "train_nll": -4.702161868413289,
+        "val_nll": -2.8205618858337402
+      },
+      {
+        "epoch": 105,
+        "train_nll": -4.4319179852803545,
+        "val_nll": -3.057058811187744
+      },
+      {
+        "epoch": 106,
+        "train_nll": -4.55644937356313,
+        "val_nll": -2.9089934825897217
+      },
+      {
+        "epoch": 107,
+        "train_nll": -4.5830345551172895,
+        "val_nll": -3.219378709793091
+      },
+      {
+        "epoch": 108,
+        "train_nll": -4.6686259508132935,
+        "val_nll": -3.0532102584838867
+      },
+      {
+        "epoch": 109,
+        "train_nll": -4.673390507698059,
+        "val_nll": -3.2000389099121094
+      },
+      {
+        "epoch": 110,
+        "train_nll": -4.663731813430786,
+        "val_nll": -2.9942474365234375
+      },
+      {
+        "epoch": 111,
+        "train_nll": -4.6294898589452105,
+        "val_nll": -3.0512890815734863
+      },
+      {
+        "epoch": 112,
+        "train_nll": -4.637937307357788,
+        "val_nll": -3.085966110229492
+      },
+      {
+        "epoch": 113,
+        "train_nll": -4.757100224494934,
+        "val_nll": -3.19718861579895
+      },
+      {
+        "epoch": 114,
+        "train_nll": -4.805747747421265,
+        "val_nll": -3.0563418865203857
+      },
+      {
+        "epoch": 115,
+        "train_nll": -4.82110321521759,
+        "val_nll": -3.1454405784606934
+      },
+      {
+        "epoch": 116,
+        "train_nll": -4.822499553362529,
+        "val_nll": -3.2527732849121094
+      },
+      {
+        "epoch": 117,
+        "train_nll": -4.620285828908284,
+        "val_nll": -3.141798257827759
+      },
+      {
+        "epoch": 118,
+        "train_nll": -4.598959763844808,
+        "val_nll": -2.8282127380371094
+      },
+      {
+        "epoch": 119,
+        "train_nll": -4.637227535247803,
+        "val_nll": -3.1325106620788574
+      },
+      {
+        "epoch": 120,
+        "train_nll": -4.793498516082764,
+        "val_nll": -3.238058567047119
+      },
+      {
+        "epoch": 121,
+        "train_nll": -4.831609606742859,
+        "val_nll": -3.1280570030212402
+      },
+      {
+        "epoch": 122,
+        "train_nll": -4.925408800443013,
+        "val_nll": -3.2537434101104736
+      },
+      {
+        "epoch": 123,
+        "train_nll": -4.812441865603129,
+        "val_nll": -3.164121627807617
+      },
+      {
+        "epoch": 124,
+        "train_nll": -4.828504125277202,
+        "val_nll": -3.155673027038574
+      },
+      {
+        "epoch": 125,
+        "train_nll": -4.8821505308151245,
+        "val_nll": -3.2914469242095947
+      },
+      {
+        "epoch": 126,
+        "train_nll": -4.822978576024373,
+        "val_nll": -3.367520809173584
+      },
+      {
+        "epoch": 127,
+        "train_nll": -4.820866306622823,
+        "val_nll": -3.2668724060058594
+      },
+      {
+        "epoch": 128,
+        "train_nll": -4.788704474767049,
+        "val_nll": -3.1625328063964844
+      },
+      {
+        "epoch": 129,
+        "train_nll": -4.964577317237854,
+        "val_nll": -3.1871654987335205
+      },
+      {
+        "epoch": 130,
+        "train_nll": -4.850853244463603,
+        "val_nll": -3.2688369750976562
+      },
+      {
+        "epoch": 131,
+        "train_nll": -4.8927927414576216,
+        "val_nll": -3.309877395629883
+      },
+      {
+        "epoch": 132,
+        "train_nll": -4.9173940022786455,
+        "val_nll": -3.3206586837768555
+      },
+      {
+        "epoch": 133,
+        "train_nll": -5.007442156473796,
+        "val_nll": -3.3188693523406982
+      },
+      {
+        "epoch": 134,
+        "train_nll": -4.995289325714111,
+        "val_nll": -3.3015031814575195
+      },
+      {
+        "epoch": 135,
+        "train_nll": -4.982032855351766,
+        "val_nll": -3.2183024883270264
+      },
+      {
+        "epoch": 136,
+        "train_nll": -4.996103684107463,
+        "val_nll": -3.098144054412842
+      },
+      {
+        "epoch": 137,
+        "train_nll": -4.912704189618428,
+        "val_nll": -3.1586945056915283
+      },
+      {
+        "epoch": 138,
+        "train_nll": -4.914353370666504,
+        "val_nll": -3.2148385047912598
+      },
+      {
+        "epoch": 139,
+        "train_nll": -5.056063294410706,
+        "val_nll": -3.121272087097168
+      },
+      {
+        "epoch": 140,
+        "train_nll": -4.868892629941304,
+        "val_nll": -2.999232292175293
+      },
+      {
+        "epoch": 141,
+        "train_nll": -4.9143385887146,
+        "val_nll": -3.190755844116211
+      },
+      {
+        "epoch": 142,
+        "train_nll": -5.161926070849101,
+        "val_nll": -3.336711883544922
+      },
+      {
+        "epoch": 143,
+        "train_nll": -5.221744775772095,
+        "val_nll": -3.334848642349243
+      },
+      {
+        "epoch": 144,
+        "train_nll": -5.014509439468384,
+        "val_nll": -3.299403429031372
+      },
+      {
+        "epoch": 145,
+        "train_nll": -5.206387519836426,
+        "val_nll": -3.3101940155029297
+      },
+      {
+        "epoch": 146,
+        "train_nll": -5.2225814660390215,
+        "val_nll": -3.064337730407715
+      },
+      {
+        "epoch": 147,
+        "train_nll": -5.130395332972209,
+        "val_nll": -3.3484270572662354
+      },
+      {
+        "epoch": 148,
+        "train_nll": -5.062006950378418,
+        "val_nll": -3.2182435989379883
+      },
+      {
+        "epoch": 149,
+        "train_nll": -5.150599916776021,
+        "val_nll": -3.323066234588623
+      },
+      {
+        "epoch": 150,
+        "train_nll": -5.130822579065959,
+        "val_nll": -3.240673303604126
+      },
+      {
+        "epoch": 151,
+        "train_nll": -5.20709760983785,
+        "val_nll": -3.377922773361206
+      },
+      {
+        "epoch": 152,
+        "train_nll": -4.859416325887044,
+        "val_nll": -3.1685879230499268
+      },
+      {
+        "epoch": 153,
+        "train_nll": -5.018442749977112,
+        "val_nll": -3.190345287322998
+      },
+      {
+        "epoch": 154,
+        "train_nll": -5.085217555363973,
+        "val_nll": -3.2303295135498047
+      },
+      {
+        "epoch": 155,
+        "train_nll": -5.327198147773743,
+        "val_nll": -3.2643299102783203
+      },
+      {
+        "epoch": 156,
+        "train_nll": -5.3170357545216875,
+        "val_nll": -3.259836196899414
+      },
+      {
+        "epoch": 157,
+        "train_nll": -5.392597357432048,
+        "val_nll": -3.2704524993896484
+      },
+      {
+        "epoch": 158,
+        "train_nll": -5.350281635920207,
+        "val_nll": -3.3884315490722656
+      },
+      {
+        "epoch": 159,
+        "train_nll": -5.112174868583679,
+        "val_nll": -3.2080655097961426
+      },
+      {
+        "epoch": 160,
+        "train_nll": -5.090399861335754,
+        "val_nll": -3.3016357421875
+      },
+      {
+        "epoch": 161,
+        "train_nll": -5.339472095171611,
+        "val_nll": -3.2400474548339844
+      },
+      {
+        "epoch": 162,
+        "train_nll": -5.2057221333185835,
+        "val_nll": -3.2121269702911377
+      },
+      {
+        "epoch": 163,
+        "train_nll": -5.25899863243103,
+        "val_nll": -3.2240335941314697
+      },
+      {
+        "epoch": 164,
+        "train_nll": -5.287714878718059,
+        "val_nll": -3.2649192810058594
+      },
+      {
+        "epoch": 165,
+        "train_nll": -5.386292020479838,
+        "val_nll": -3.3250417709350586
+      },
+      {
+        "epoch": 166,
+        "train_nll": -5.471585551897685,
+        "val_nll": -3.322352409362793
+      },
+      {
+        "epoch": 167,
+        "train_nll": -5.484614570935567,
+        "val_nll": -3.2849771976470947
+      },
+      {
+        "epoch": 168,
+        "train_nll": -5.238523761431376,
+        "val_nll": -3.1968636512756348
+      },
+      {
+        "epoch": 169,
+        "train_nll": -5.352030118306478,
+        "val_nll": -3.2195565700531006
+      },
+      {
+        "epoch": 170,
+        "train_nll": -5.3411485354105634,
+        "val_nll": -3.206108570098877
+      },
+      {
+        "epoch": 171,
+        "train_nll": -5.219295978546143,
+        "val_nll": -3.258997678756714
+      },
+      {
+        "epoch": 172,
+        "train_nll": -5.460392077763875,
+        "val_nll": -3.361751079559326
+      },
+      {
+        "epoch": 173,
+        "train_nll": -5.39456041653951,
+        "val_nll": -3.2961347103118896
+      },
+      {
+        "epoch": 174,
+        "train_nll": -5.299858132998149,
+        "val_nll": -3.3166160583496094
+      },
+      {
+        "epoch": 175,
+        "train_nll": -5.357545892397563,
+        "val_nll": -3.338181257247925
+      },
+      {
+        "epoch": 176,
+        "train_nll": -5.571149468421936,
+        "val_nll": -3.297274589538574
+      },
+      {
+        "epoch": 177,
+        "train_nll": -5.301371335983276,
+        "val_nll": -3.313558578491211
+      },
+      {
+        "epoch": 178,
+        "train_nll": -5.4537599086761475,
+        "val_nll": -2.9264001846313477
+      },
+      {
+        "epoch": 179,
+        "train_nll": -5.433671474456787,
+        "val_nll": -3.029021739959717
+      },
+      {
+        "epoch": 180,
+        "train_nll": -5.4034444491068525,
+        "val_nll": -3.138942003250122
+      },
+      {
+        "epoch": 181,
+        "train_nll": -5.420138756434123,
+        "val_nll": -3.2052032947540283
+      },
+      {
+        "epoch": 182,
+        "train_nll": -5.632286071777344,
+        "val_nll": -3.255591630935669
+      },
+      {
+        "epoch": 183,
+        "train_nll": -5.468837261199951,
+        "val_nll": -3.2269697189331055
+      }
+    ]
+  },
+  "validation_2023": {
+    "year": 2023,
+    "heat_threshold_c": 38.91,
+    "real": {
+      "temp_mean_c": 22.17,
+      "hottest_hour_c": 44.65,
+      "coldest_hour_c": -0.72,
+      "daily_range_c": 12.11,
+      "freezing_hours": 5.0,
+      "rain_mm": 883.14,
+      "rainy_hours_pct": 33.79,
+      "wet_days": 101.0,
+      "longest_dry_spell_days": 29.0,
+      "solar_kwh_m2": 1731.2,
+      "heat_wave_days": 68.0,
+      "heat_waves": 5.0,
+      "longest_heat_wave_days": 44.0,
+      "humidity_mean_pct": 72.13,
+      "cloud_mean_pct": 51.88,
+      "wind_mean_m_s": 3.21,
+      "midnight_step_c": 0.43
+    },
+    "references": {
+      "2022": {
+        "temp_mean_c": 21.31,
+        "hottest_hour_c": 42.23,
+        "coldest_hour_c": -8.83,
+        "daily_range_c": 12.93,
+        "freezing_hours": 162.0,
+        "rain_mm": 817.15,
+        "rainy_hours_pct": 37.61,
+        "wet_days": 105.0,
+        "longest_dry_spell_days": 25.0,
+        "solar_kwh_m2": 1801.05,
+        "heat_wave_days": 30.0,
+        "heat_waves": 6.0,
+        "longest_heat_wave_days": 9.0,
+        "humidity_mean_pct": 69.1,
+        "cloud_mean_pct": 47.26,
+        "wind_mean_m_s": 3.42,
+        "midnight_step_c": 0.47
+      }
+    },
+    "generators": {
+      "analog days": {
+        "annual": {
+          "temp_mean_c": {
+            "p5": 20.89,
+            "median": 21.56,
+            "p95": 22.08,
+            "real_inside": false
+          },
+          "hottest_hour_c": {
+            "p5": 41.5,
+            "median": 42.23,
+            "p95": 42.23,
+            "real_inside": false
+          },
+          "coldest_hour_c": {
+            "p5": -8.83,
+            "median": -6.78,
+            "p95": -3.13,
+            "real_inside": false
+          },
+          "daily_range_c": {
+            "p5": 12.54,
+            "median": 13.01,
+            "p95": 13.21,
+            "real_inside": false
+          },
+          "freezing_hours": {
+            "p5": 40.65,
+            "median": 96.5,
+            "p95": 189.0,
+            "real_inside": false
+          },
+          "rain_mm": {
+            "p5": 689.14,
+            "median": 817.17,
+            "p95": 981.47,
+            "real_inside": true
+          },
+          "rainy_hours_pct": {
+            "p5": 35.53,
+            "median": 38.65,
+            "p95": 42.24,
+            "real_inside": false
+          },
+          "wet_days": {
+            "p5": 92.85,
+            "median": 110.5,
+            "p95": 118.05,
+            "real_inside": true
+          },
+          "longest_dry_spell_days": {
+            "p5": 15.9,
+            "median": 30.5,
+            "p95": 45.35,
+            "real_inside": true
+          },
+          "solar_kwh_m2": {
+            "p5": 1674.99,
+            "median": 1755.65,
+            "p95": 1799.45,
+            "real_inside": true
+          },
+          "heat_wave_days": {
+            "p5": 12.5,
+            "median": 29.5,
+            "p95": 37.1,
+            "real_inside": false
+          },
+          "heat_waves": {
+            "p5": 2.9,
+            "median": 4.0,
+            "p95": 6.05,
+            "real_inside": true
+          },
+          "longest_heat_wave_days": {
+            "p5": 4.9,
+            "median": 10.0,
+            "p95": 19.05,
+            "real_inside": false
+          },
+          "humidity_mean_pct": {
+            "p5": 68.77,
+            "median": 69.55,
+            "p95": 70.8,
+            "real_inside": false
+          },
+          "cloud_mean_pct": {
+            "p5": 42.92,
+            "median": 46.51,
+            "p95": 51.12,
+            "real_inside": false
+          },
+          "wind_mean_m_s": {
+            "p5": 3.34,
+            "median": 3.4,
+            "p95": 3.5,
+            "real_inside": false
+          },
+          "midnight_step_c": {
+            "p5": 1.23,
+            "median": 1.38,
+            "p95": 1.56,
+            "real_inside": false
+          }
+        },
+        "annual_inside": "5/17",
+        "monthly_coverage": {
+          "temp_mean_c": 0.33,
+          "temp_max_c": 0.42,
+          "temp_min_c": 0.67,
+          "rain_mm": 0.42,
+          "wet_days": 0.67,
+          "solar_kwh_m2": 0.58,
+          "humidity_mean_pct": 0.17,
+          "cloud_mean_pct": 0.5,
+          "wind_mean_m_s": 0.42
+        },
+        "daily_cycle_error": {
+          "temp_summer": 0.89,
+          "solar_summer": 28.79,
+          "humidity_summer": 2.83,
+          "temp_winter": 1.87,
+          "solar_winter": 1.76,
+          "humidity_winter": 4.37
+        },
+        "physics_violations": {
+          "humidity_outside_0_100": 0,
+          "cloud_outside_0_100": 0,
+          "rain_below_0": 0,
+          "wind_below_0": 0,
+          "sun_at_night": 0,
+          "sun_above_clear_sky": 0
+        },
+        "seconds_to_generate": 14.2
+      },
+      "LSTM": {
+        "annual": {
+          "temp_mean_c": {
+            "p5": 20.51,
+            "median": 21.01,
+            "p95": 21.49,
+            "real_inside": false
+          },
+          "hottest_hour_c": {
+            "p5": 41.89,
+            "median": 42.51,
+            "p95": 43.5,
+            "real_inside": false
+          },
+          "coldest_hour_c": {
+            "p5": -10.38,
+            "median": -8.61,
+            "p95": -5.72,
+            "real_inside": false
+          },
+          "daily_range_c": {
+            "p5": 13.02,
+            "median": 13.31,
+            "p95": 13.73,
+            "real_inside": false
+          },
+          "freezing_hours": {
+            "p5": 108.45,
+            "median": 188.0,
+            "p95": 246.2,
+            "real_inside": false
+          },
+          "rain_mm": {
+            "p5": 533.76,
+            "median": 770.03,
+            "p95": 1150.07,
+            "real_inside": true
+          },
+          "rainy_hours_pct": {
+            "p5": 21.81,
+            "median": 27.04,
+            "p95": 30.83,
+            "real_inside": false
+          },
+          "wet_days": {
+            "p5": 49.55,
+            "median": 63.0,
+            "p95": 75.3,
+            "real_inside": false
+          },
+          "longest_dry_spell_days": {
+            "p5": 32.95,
+            "median": 56.0,
+            "p95": 85.25,
+            "real_inside": false
+          },
+          "solar_kwh_m2": {
+            "p5": 1775.7,
+            "median": 1816.66,
+            "p95": 1864.66,
+            "real_inside": false
+          },
+          "heat_wave_days": {
+            "p5": 8.0,
+            "median": 20.5,
+            "p95": 29.4,
+            "real_inside": false
+          },
+          "heat_waves": {
+            "p5": 2.0,
+            "median": 5.0,
+            "p95": 6.05,
+            "real_inside": true
+          },
+          "longest_heat_wave_days": {
+            "p5": 4.0,
+            "median": 6.0,
+            "p95": 9.45,
+            "real_inside": false
+          },
+          "humidity_mean_pct": {
+            "p5": 63.16,
+            "median": 64.32,
+            "p95": 65.56,
+            "real_inside": false
+          },
+          "cloud_mean_pct": {
+            "p5": 38.42,
+            "median": 42.36,
+            "p95": 45.04,
+            "real_inside": false
+          },
+          "wind_mean_m_s": {
+            "p5": 3.6,
+            "median": 3.76,
+            "p95": 3.95,
+            "real_inside": false
+          },
+          "midnight_step_c": {
+            "p5": 0.45,
+            "median": 0.48,
+            "p95": 0.5,
+            "real_inside": false
+          }
+        },
+        "annual_inside": "2/17",
+        "monthly_coverage": {
+          "temp_mean_c": 0.33,
+          "temp_max_c": 0.58,
+          "temp_min_c": 0.5,
+          "rain_mm": 0.58,
+          "wet_days": 0.42,
+          "solar_kwh_m2": 0.5,
+          "humidity_mean_pct": 0.25,
+          "cloud_mean_pct": 0.58,
+          "wind_mean_m_s": 0.25
+        },
+        "daily_cycle_error": {
+          "temp_summer": 1.52,
+          "solar_summer": 4.93,
+          "humidity_summer": 6.58,
+          "temp_winter": 2.12,
+          "solar_winter": 7.37,
+          "humidity_winter": 5.77
+        },
+        "physics_violations": {
+          "humidity_outside_0_100": 0,
+          "cloud_outside_0_100": 0,
+          "rain_below_0": 0,
+          "wind_below_0": 0,
+          "sun_at_night": 0,
+          "sun_above_clear_sky": 0
+        },
+        "seconds_to_generate": 9.5
+      },
+      "LSTM uncalibrated": {
+        "annual": {
+          "temp_mean_c": {
+            "p5": 19.66,
+            "median": 20.2,
+            "p95": 20.56,
+            "real_inside": false
+          },
+          "hottest_hour_c": {
+            "p5": 40.37,
+            "median": 41.55,
+            "p95": 43.07,
+            "real_inside": false
+          },
+          "coldest_hour_c": {
+            "p5": -10.26,
+            "median": -8.41,
+            "p95": -7.19,
+            "real_inside": false
+          },
+          "daily_range_c": {
+            "p5": 12.2,
+            "median": 12.7,
+            "p95": 13.12,
+            "real_inside": false
+          },
+          "freezing_hours": {
+            "p5": 176.1,
+            "median": 226.5,
+            "p95": 265.35,
+            "real_inside": false
+          },
+          "rain_mm": {
+            "p5": 924.4,
+            "median": 1359.21,
+            "p95": 1867.36,
+            "real_inside": false
+          },
+          "rainy_hours_pct": {
+            "p5": 33.12,
+            "median": 37.1,
+            "p95": 44.67,
+            "real_inside": true
+          },
+          "wet_days": {
+            "p5": 85.05,
+            "median": 100.5,
+            "p95": 125.6,
+            "real_inside": true
+          },
+          "longest_dry_spell_days": {
+            "p5": 18.95,
+            "median": 27.0,
+            "p95": 47.3,
+            "real_inside": true
+          },
+          "solar_kwh_m2": {
+            "p5": 1633.03,
+            "median": 1696.49,
+            "p95": 1754.21,
+            "real_inside": true
+          },
+          "heat_wave_days": {
+            "p5": 0.0,
+            "median": 3.5,
+            "p95": 10.1,
+            "real_inside": false
+          },
+          "heat_waves": {
+            "p5": 0.0,
+            "median": 1.0,
+            "p95": 3.0,
+            "real_inside": false
+          },
+          "longest_heat_wave_days": {
+            "p5": 0.0,
+            "median": 3.0,
+            "p95": 6.0,
+            "real_inside": false
+          },
+          "humidity_mean_pct": {
+            "p5": 69.1,
+            "median": 70.54,
+            "p95": 72.17,
+            "real_inside": true
+          },
+          "cloud_mean_pct": {
+            "p5": 47.57,
+            "median": 51.29,
+            "p95": 55.24,
+            "real_inside": true
+          },
+          "wind_mean_m_s": {
+            "p5": 3.25,
+            "median": 3.37,
+            "p95": 3.52,
+            "real_inside": false
+          },
+          "midnight_step_c": {
+            "p5": 0.42,
+            "median": 0.45,
+            "p95": 0.48,
+            "real_inside": true
+          }
+        },
+        "annual_inside": "7/17",
+        "monthly_coverage": {
+          "temp_mean_c": 0.33,
+          "temp_max_c": 0.5,
+          "temp_min_c": 0.58,
+          "rain_mm": 0.58,
+          "wet_days": 0.75,
+          "solar_kwh_m2": 0.67,
+          "humidity_mean_pct": 0.42,
+          "cloud_mean_pct": 0.75,
+          "wind_mean_m_s": 0.17
+        },
+        "daily_cycle_error": {
+          "temp_summer": 2.57,
+          "solar_summer": 32.2,
+          "humidity_summer": 5.1,
+          "temp_winter": 3.21,
+          "solar_winter": 8.67,
+          "humidity_winter": 4.04
+        },
+        "physics_violations": {
+          "humidity_outside_0_100": 0,
+          "cloud_outside_0_100": 0,
+          "rain_below_0": 0,
+          "wind_below_0": 0,
+          "sun_at_night": 0,
+          "sun_above_clear_sky": 0
+        },
+        "seconds_to_generate": 8.4
+      }
+    }
+  },
+  "test_2024": {
+    "year": 2024,
+    "heat_threshold_c": 40.01,
+    "real": {
+      "temp_mean_c": 21.9,
+      "hottest_hour_c": 40.35,
+      "coldest_hour_c": -7.06,
+      "daily_range_c": 11.46,
+      "freezing_hours": 70.0,
+      "rain_mm": 1379.11,
+      "rainy_hours_pct": 39.71,
+      "wet_days": 121.0,
+      "longest_dry_spell_days": 34.0,
+      "solar_kwh_m2": 1655.83,
+      "heat_wave_days": 0.0,
+      "heat_waves": 0.0,
+      "longest_heat_wave_days": 0.0,
+      "humidity_mean_pct": 76.16,
+      "cloud_mean_pct": 51.71,
+      "wind_mean_m_s": 3.17,
+      "midnight_step_c": 0.39
+    },
+    "references": {
+      "2022": {
+        "temp_mean_c": 21.31,
+        "hottest_hour_c": 42.23,
+        "coldest_hour_c": -8.83,
+        "daily_range_c": 12.93,
+        "freezing_hours": 162.0,
+        "rain_mm": 817.15,
+        "rainy_hours_pct": 37.61,
+        "wet_days": 105.0,
+        "longest_dry_spell_days": 25.0,
+        "solar_kwh_m2": 1801.05,
+        "heat_wave_days": 13.0,
+        "heat_waves": 3.0,
+        "longest_heat_wave_days": 6.0,
+        "humidity_mean_pct": 69.1,
+        "cloud_mean_pct": 47.26,
+        "wind_mean_m_s": 3.42,
+        "midnight_step_c": 0.47
+      },
+      "2023": {
+        "temp_mean_c": 22.17,
+        "hottest_hour_c": 44.65,
+        "coldest_hour_c": -0.72,
+        "daily_range_c": 12.11,
+        "freezing_hours": 5.0,
+        "rain_mm": 883.14,
+        "rainy_hours_pct": 33.79,
+        "wet_days": 101.0,
+        "longest_dry_spell_days": 29.0,
+        "solar_kwh_m2": 1731.2,
+        "heat_wave_days": 54.0,
+        "heat_waves": 7.0,
+        "longest_heat_wave_days": 25.0,
+        "humidity_mean_pct": 72.13,
+        "cloud_mean_pct": 51.88,
+        "wind_mean_m_s": 3.21,
+        "midnight_step_c": 0.43
+      }
+    },
+    "generators": {
+      "analog days": {
+        "annual": {
+          "temp_mean_c": {
+            "p5": 21.12,
+            "median": 22.03,
+            "p95": 22.89,
+            "real_inside": true
+          },
+          "hottest_hour_c": {
+            "p5": 41.52,
+            "median": 43.68,
+            "p95": 44.65,
+            "real_inside": false
+          },
+          "coldest_hour_c": {
+            "p5": -8.83,
+            "median": -3.13,
+            "p95": -0.72,
+            "real_inside": true
+          },
+          "daily_range_c": {
+            "p5": 12.04,
+            "median": 12.58,
+            "p95": 13.02,
+            "real_inside": false
+          },
+          "freezing_hours": {
+            "p5": 5.95,
+            "median": 30.5,
+            "p95": 140.0,
+            "real_inside": true
+          },
+          "rain_mm": {
+            "p5": 706.38,
+            "median": 856.49,
+            "p95": 1220.72,
+            "real_inside": false
+          },
+          "rainy_hours_pct": {
+            "p5": 29.71,
+            "median": 37.1,
+            "p95": 42.5,
+            "real_inside": true
+          },
+          "wet_days": {
+            "p5": 86.9,
+            "median": 111.5,
+            "p95": 127.45,
+            "real_inside": true
+          },
+          "longest_dry_spell_days": {
+            "p5": 15.0,
+            "median": 19.5,
+            "p95": 28.0,
+            "real_inside": false
+          },
+          "solar_kwh_m2": {
+            "p5": 1648.3,
+            "median": 1736.38,
+            "p95": 1783.36,
+            "real_inside": true
+          },
+          "heat_wave_days": {
+            "p5": 0.0,
+            "median": 26.0,
+            "p95": 49.1,
+            "real_inside": true
+          },
+          "heat_waves": {
+            "p5": 0.0,
+            "median": 5.0,
+            "p95": 7.0,
+            "real_inside": true
+          },
+          "longest_heat_wave_days": {
+            "p5": 0.0,
+            "median": 9.5,
+            "p95": 21.3,
+            "real_inside": true
+          },
+          "humidity_mean_pct": {
+            "p5": 69.23,
+            "median": 71.11,
+            "p95": 74.24,
+            "real_inside": false
+          },
+          "cloud_mean_pct": {
+            "p5": 44.77,
+            "median": 49.22,
+            "p95": 54.95,
+            "real_inside": true
+          },
+          "wind_mean_m_s": {
+            "p5": 3.28,
+            "median": 3.37,
+            "p95": 3.45,
+            "real_inside": false
+          },
+          "midnight_step_c": {
+            "p5": 1.15,
+            "median": 1.25,
+            "p95": 1.38,
+            "real_inside": false
+          }
+        },
+        "annual_inside": "10/17",
+        "monthly_coverage": {
+          "temp_mean_c": 0.67,
+          "temp_max_c": 0.5,
+          "temp_min_c": 0.58,
+          "rain_mm": 0.67,
+          "wet_days": 0.75,
+          "solar_kwh_m2": 0.67,
+          "humidity_mean_pct": 0.5,
+          "cloud_mean_pct": 0.67,
+          "wind_mean_m_s": 0.67
+        },
+        "daily_cycle_error": {
+          "temp_summer": 2.55,
+          "solar_summer": 30.59,
+          "humidity_summer": 14.81,
+          "temp_winter": 0.29,
+          "solar_winter": 10.57,
+          "humidity_winter": 0.58
+        },
+        "physics_violations": {
+          "humidity_outside_0_100": 0,
+          "cloud_outside_0_100": 0,
+          "rain_below_0": 0,
+          "wind_below_0": 0,
+          "sun_at_night": 0,
+          "sun_above_clear_sky": 0
+        },
+        "seconds_to_generate": 13.7
+      },
+      "LSTM": {
+        "annual": {
+          "temp_mean_c": {
+            "p5": 21.41,
+            "median": 21.99,
+            "p95": 22.46,
+            "real_inside": true
+          },
+          "hottest_hour_c": {
+            "p5": 43.18,
+            "median": 44.25,
+            "p95": 45.28,
+            "real_inside": false
+          },
+          "coldest_hour_c": {
+            "p5": -7.89,
+            "median": -5.75,
+            "p95": -3.34,
+            "real_inside": true
+          },
+          "daily_range_c": {
+            "p5": 12.75,
+            "median": 12.95,
+            "p95": 13.29,
+            "real_inside": false
+          },
+          "freezing_hours": {
+            "p5": 48.9,
+            "median": 95.5,
+            "p95": 140.95,
+            "real_inside": true
+          },
+          "rain_mm": {
+            "p5": 455.15,
+            "median": 667.33,
+            "p95": 862.77,
+            "real_inside": false
+          },
+          "rainy_hours_pct": {
+            "p5": 26.28,
+            "median": 31.22,
+            "p95": 34.47,
+            "real_inside": false
+          },
+          "wet_days": {
+            "p5": 68.55,
+            "median": 84.5,
+            "p95": 96.3,
+            "real_inside": false
+          },
+          "longest_dry_spell_days": {
+            "p5": 20.85,
+            "median": 30.0,
+            "p95": 54.3,
+            "real_inside": true
+          },
+          "solar_kwh_m2": {
+            "p5": 1717.58,
+            "median": 1763.9,
+            "p95": 1809.66,
+            "real_inside": false
+          },
+          "heat_wave_days": {
+            "p5": 21.9,
+            "median": 27.0,
+            "p95": 51.35,
+            "real_inside": false
+          },
+          "heat_waves": {
+            "p5": 4.0,
+            "median": 6.0,
+            "p95": 8.0,
+            "real_inside": false
+          },
+          "longest_heat_wave_days": {
+            "p5": 5.95,
+            "median": 9.0,
+            "p95": 16.5,
+            "real_inside": false
+          },
+          "humidity_mean_pct": {
+            "p5": 66.93,
+            "median": 68.68,
+            "p95": 70.23,
+            "real_inside": false
+          },
+          "cloud_mean_pct": {
+            "p5": 43.91,
+            "median": 47.6,
+            "p95": 50.07,
+            "real_inside": false
+          },
+          "wind_mean_m_s": {
+            "p5": 3.13,
+            "median": 3.21,
+            "p95": 3.3,
+            "real_inside": true
+          },
+          "midnight_step_c": {
+            "p5": 0.45,
+            "median": 0.48,
+            "p95": 0.51,
+            "real_inside": false
+          }
+        },
+        "annual_inside": "5/17",
+        "monthly_coverage": {
+          "temp_mean_c": 0.5,
+          "temp_max_c": 0.42,
+          "temp_min_c": 0.75,
+          "rain_mm": 0.67,
+          "wet_days": 0.75,
+          "solar_kwh_m2": 0.5,
+          "humidity_mean_pct": 0.42,
+          "cloud_mean_pct": 0.5,
+          "wind_mean_m_s": 0.58
+        },
+        "daily_cycle_error": {
+          "temp_summer": 2.57,
+          "solar_summer": 30.93,
+          "humidity_summer": 19.41,
+          "temp_winter": 0.18,
+          "solar_winter": 11.87,
+          "humidity_winter": 1.32
+        },
+        "physics_violations": {
+          "humidity_outside_0_100": 0,
+          "cloud_outside_0_100": 0,
+          "rain_below_0": 0,
+          "wind_below_0": 0,
+          "sun_at_night": 0,
+          "sun_above_clear_sky": 0
+        },
+        "seconds_to_generate": 8.9
+      }
+    }
+  }
+}

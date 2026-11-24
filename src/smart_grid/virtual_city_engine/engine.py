@@ -1,9 +1,11 @@
 """The Virtual City Engine: Dream City's weather and electricity, hour by hour.
 
-Step 1 of the build: the REPLAY weather the app runs on. Real Houston hours
-from the Dream City dataset (data_for_city/processed/), at any moment.
-The full engine (per-tile demand, solar, net load, overrides, generate mode)
-is built on top of this in later steps.
+Built in steps (docs/walkthrough.md):
+  step 1  ReplayWeather: real Houston hours from the Dream City dataset
+          (data_for_city/processed/), at any moment
+  step 2  tile_hour: every house tile's demand, rooftop solar and net load
+  step 4  VirtualCityEngine: the whole town per hour, slider overrides
+  step 5  generate mode: weather from weather_generator.GeneratedWeather
 
 Engine side: never imports Pygame.
 """
@@ -72,7 +74,9 @@ class ReplayWeather:
     last hour get the first or last hour's weather.
     """
 
-    def __init__(self, table: pd.DataFrame, site):
+    def __init__(self, table: pd.DataFrame, site, clear_w_m2=None):
+        """clear_w_m2: each hour's clear-sky sunlight if already known (a generated
+        year carries its own), else worked out here with pvlib."""
         self.hours = table.index
         middles = self.hours + pd.Timedelta(minutes=30)
         # Seconds since 1970 (what datetime.timestamp() gives), whatever unit pandas stores.
@@ -80,7 +84,8 @@ class ReplayWeather:
                                    dtype=float)
         self._columns = {name: table[name].to_numpy(dtype=float) for name in
                          ("temp_c", "humidity_pct", "precip_mm", "cloud_pct", "wind_m_s", "solar_w_m2")}
-        self.clear_w_m2 = clear_sky_hourly(site, self.hours)          # kept: the engine reuses it
+        self.clear_w_m2 = (clear_sky_hourly(site, self.hours) if clear_w_m2 is None
+                           else np.asarray(clear_w_m2, dtype=float))     # kept: the engine reuses it
         self._columns["clear_sky_index"] = clear_sky_index(self._columns["solar_w_m2"], self.clear_w_m2)
 
     @property
@@ -212,8 +217,9 @@ class VirtualCityEngine:
 
     mode="replay"    the real Houston hours of 2022-2024 (the dataset): weather, house
                      demand and every facility, exactly as they were.
-    mode="generate"  new weather from the weather generator (step 5); demand from the
-                     demand model.
+    mode="generate"  new weather from a generator (weather_generator.GeneratedWeather:
+                     analog days or the LSTM) on the same calendar; demand from the
+                     demand model, facilities split by their training-years shares.
 
     A Control Panel slider overrides a weather value (set_override). In replay the
     hour's demand then becomes:
@@ -272,6 +278,11 @@ class VirtualCityEngine:
             except FileNotFoundError:
                 self._demand_model = False          # remembered: no model, sliders can't change demand
         return self._demand_model or None
+
+    def use_generator(self, generator):
+        """Plug in generate mode's weather (a weather_generator.GeneratedWeather)."""
+        self.generator = generator
+        self._cache.clear()
 
     def set_mode(self, mode):
         if mode == "generate" and self.generator is None:

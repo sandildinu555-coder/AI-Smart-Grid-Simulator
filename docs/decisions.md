@@ -613,3 +613,83 @@ Neither is visible in the current layout. Fix them only if they show up.
 All numbers are reported in `docs/figures/step3_demand_scores.json`.
 
 **Flag: circular target.** The demand being learned is ERCOT's own weather-driven model output, so these errors look better than a real town's meters would.
+
+## 2026-11-24 · Build night, step 4: the Virtual City Engine drives the app
+
+*(Written after the step 4 commit: that commit forgot its entry.)*
+
+**Decisions:**
+- **One engine, one output.** `VirtualCityEngine.state_at(t)` returns a `CityState` for the hour holding t. It contains:
+  - every tile's demand, rooftop solar and net;
+  - the five facilities;
+  - the data center and the reactor;
+  - supply, demand and dP = supply − demand.
+
+  The app only draws it. The engine never imports Pygame.
+- **A slider in replay mode scales the real hour; it doesn't replace it:**
+  demand = recorded × model(weather with the slider) ÷ model(real weather).
+  - The hour keeps its real quirks (holidays, the shape of that day).
+  - The slider moves demand exactly as far as the demand model says it should.
+  - Replacing the hour with the model's output would add the model's ~8.5 % error the moment any slider moved.
+- **A slider enters the weather history from the hour it is set.** The demand model looks back 168 hours, so a heat wave you start keeps warming the houses over the next hours instead of all at once. For example, 40 °C from 09:00 took house demand from 2.6 to 3.9, 4.8, 5.4 and 5.9 MW over the next hours. A jump in time of more than 3 hours restarts the override there.
+- **Sunlight:** a cloud or rain slider recomputes sunlight with Kasten–Czeplak on the hour's clear sky. Without those sliders the measured sunlight is kept.
+- **Generate mode (ready for step 5):** the demand model predicts the business kW. The five buildings split it by their average share for that local hour, weekday or weekend, and season, averaged over the training years only.
+- **Placeholders until the grid physics lands:** nuclear 15 MW and data center 10 MW, from `config/city.yaml`.
+- **Speed:** each hour is computed once and cached, because the app asks every frame. PyTorch and the demand model load only when a slider or generate mode needs them. Start-up takes about 3 s, and an hour about 14 ms.
+
+**Flag:** the header's dP is supply minus demand with a placeholder reactor and no storage or physics yet. It shows the imbalance the grid brain will have to fix; it is not a grid result.
+
+## 2026-11-24 · Build night, step 5: weather generators and generate mode
+
+**Decisions:**
+- **Two generators, both fitted on 2022–2023 only.** Each rejects any table that reaches past 2023-12-31 Houston time (`check_training_only`), scalers and calibration included.
+  1. **Analog days** (the baseline). A new year is stitched from real training days within ±15 days of the date, in Houston standard-time days (24 hours each; weather follows the sun, not daylight saving).
+     - Continuity uses the k-nearest-neighbour bootstrap (Lall & Sharma 1996): match the last 3 hours of temperature, humidity and cloud; keep the k = √n closest; weight them 1/rank.
+     - Sunlight is copied as the clear-sky index k and multiplied by the new date's clear sky.
+  2. **An LSTM** (64 units) predicting a distribution for the next hour, sampled and fed back.
+     - **Distributions:** mixtures of 3 Gaussians on transformed values (logit for humidity, cloud and k; log for wind and rain amount), plus a Bernoulli for rain or not.
+     - **The chain:** within an hour the values are drawn in order: temperature → humidity → cloud → rain → sun → wind.
+     - **Inputs:** the hour of day and of the year as circles, and the clear sky.
+- **Physics limits**, enforced on every generated hour by both (`enforce_physics`):
+  - humidity and cloud within 0–100 %;
+  - rain and wind ≥ 0;
+  - sun 0 at night and ≤ the pvlib clear sky.
+
+  The LSTM's transforms already guarantee them; the function is the belt and braces.
+- **Anomalies.** The LSTM models temperature, humidity, cloud and wind as departures from a 35-term harmonic "normal" for the hour and day of the year, fitted by least squares on training hours (Richardson 1981).
+- **Drift calibration.**
+  - After training, each head's mean one-step error on the training hours is subtracted when sampling. The rain-or-not head gets a logit shift instead, so its mean P(wet) equals the real wet share.
+  - Reason: temperature persistence is ρ ≈ 0.99, so a one-step bias b grows towards b/(1 − ρ) in free running. b = 0.0165 standard deviations made generated years about 2 °C off.
+- **Guard rails.** Each drawn value stays within the training range ± 0.5 standard deviations. Each generated stretch starts with 720 hours of spin-up from the average hour, which is then thrown away.
+- **Sampling in NumPy** with the trained weights, tested equal to PyTorch to about 10⁻⁶: a year takes ~4.6 s instead of ~16 s.
+- **Protocol (as in step 3):**
+  1. Choose the epochs on 2022 → 2023 next-hour NLL (best: 158).
+  2. Judge 2022-only generators on 2023.
+  3. Refit on 2022–2023.
+  4. Judge on 2024 once.
+- **Judged on climate statistics, not hourly error.** A generator's 8 July is not the real 8 July. The statistics are monthly means and extremes, daily cycle, wet days, solar totals, heat waves (≥ 3 days at or above 40.0 °C, the training years' 90th-percentile daily maximum), dry spells and the midnight step.
+  - 20 generated years per generator.
+  - The question: is the real year inside the 5–95 % band?
+- **Generate mode.** `GeneratedWeather` makes one Houston calendar year at a time (seed + year) with a lead week for the demand model's 168-hour history, and replays it like a real year. The Control Panel's switch is **REAL / ANALOG / LSTM**.
+  - **Analog days is the default**, because it won the 2023 validation judge (real 2023 inside its band for 5 of 17 statistics, against 2 for the LSTM).
+  - A preset (a real moment) switches back to REAL.
+
+**Results on 2024** (once; real 2024 inside the band):
+- Analog days: **10 of 17** annual statistics.
+- LSTM: **5 of 17**.
+- Both: mean temperature 22.0 °C against 21.9, and 0 physics violations in 100 generated years.
+- LSTM too dry: 31 % rainy hours against 34–40 % real; 667 mm against 817–1,379; humidity 68.7 % against 69–76 %.
+- Analog days' stitch: a 1.3 °C temperature step at midnight against 0.4 °C real.
+
+All numbers are in `docs/figures/step5_weather_scores.json`; the figures are `docs/figures/step5_*.png`.
+
+**Rejected:**
+- The LSTM as the default: it lost on validation.
+- Scoring by hourly RMSE against 2024: it rewards a generator that outputs average weather.
+- Sampling in PyTorch: 3–4× slower for 64-wide matrices.
+
+**Flags:**
+- **The LSTM's design was tried three times on the 2023 judge** (absolute values → anomalies → anomalies plus calibration), so the 2023 numbers are optimistic. 2024 was not used for any choice. The only change after it was a figure legend, redrawn with the same seeds (`--plots-only`, numbers checked identical).
+- **Calibration fixed temperature but not the chain.** The calibrated LSTM is too dry, while the uncalibrated one had about the right moisture but drifted 1–2 °C (warm in one run, cool in another). Per-head shifts can't fix a coupled drift; multi-step training (scheduled sampling) is the principled next step.
+- **2024 was wetter, more humid and had no 40 °C day**, unlike both training years. A generator learns its training years' climate, so some misses are 2024's own character.
+- **No hurricane in the training years**, so neither generator makes one. Analog days can't make any day outside 2022–23.
