@@ -32,10 +32,11 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 import yaml
-from pvlib import iam, inverter, irradiance, pvsystem, temperature
+from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, solarposition, temperature
 
+from smart_grid.core.astronomy import SunPosition
 from smart_grid.core.site import CONFIG_DIR, load_site
-from smart_grid.core.sky import SkyModel
+from smart_grid.core.sky import SkyModel, split_ghi
 
 SOLAR_CONFIG = CONFIG_DIR / "solar.yaml"
 TIMEZONE = "America/Chicago"           # Dream City (Houston); kept for older code and tests
@@ -410,7 +411,9 @@ class RooftopSolarFleet:
     a fixed seed. So the town is realistic, varied, and the same every run.
     """
 
-    def __init__(self, house_tiles, catalog=None):
+    def __init__(self, house_tiles, catalog=None, dc_kw_per_home=None):
+        """dc_kw_per_home: one panel size per tile (kW DC per home), or None for
+        config/solar.yaml's target_dc_kw_per_home on every roof."""
         self.catalog = catalog or default_catalog()
         fleet = self.catalog.fleet
         rng = np.random.default_rng(int(fleet["seed"]))
@@ -427,8 +430,15 @@ class RooftopSolarFleet:
         self.panel_key = np.array(panel_keys)[rng.choice(len(panel_keys), size=n, p=panel_p)]
         panels = [self.catalog.panels[key] for key in self.panel_key]
 
-        target_w = float(fleet["target_dc_kw_per_home"]) * 1000.0
-        count = np.array([round(target_w / p.pmax_w) for p in panels], dtype=float)
+        if dc_kw_per_home is None:
+            target_w = np.full(n, float(fleet["target_dc_kw_per_home"]) * 1000.0)
+        else:
+            per_tile = np.asarray(dc_kw_per_home, dtype=float)
+            if per_tile.shape != (len(house_tiles),):
+                raise ValueError(f"{per_tile.size} panel sizes for {len(house_tiles)} tiles")
+            target_w = per_tile[self.tile_index] * 1000.0
+        # Whole panels: as many as get closest to the target size.
+        count = np.array([round(w / p.pmax_w) for w, p in zip(target_w, panels)], dtype=float)
 
         # --- Roof direction and pitch -----------------------------------
         groups = list(fleet["orientation"])
@@ -480,8 +490,8 @@ class RooftopSolarFleet:
         return p / p.sum()
 
     @classmethod
-    def from_city(cls, city, catalog=None):
-        return cls(city.house_tiles, catalog)
+    def from_city(cls, city, catalog=None, dc_kw_per_home=None):
+        return cls(city.house_tiles, catalog, dc_kw_per_home)
 
     @property
     def dc_capacity_kw(self):
@@ -538,6 +548,69 @@ class RooftopSolarFleet:
             "orientation": shares(self.orientation),
             "micro_share": float(self.roofs.is_micro[mask].mean()),
         }
+
+
+# ======================================================================
+# One measured hour (the Dream City dataset) as the chain's input
+# ======================================================================
+
+@dataclass(frozen=True)
+class HourWeather:
+    """What roof_power() needs for one hour of measured weather."""
+    when_utc: datetime
+    local: datetime
+    sun: SunPosition
+    ghi: float
+    dni: float
+    dhi: float
+    dni_extra: float
+    airmass: float
+    air_temperature_c: float
+    wind_speed_m_s: float
+
+
+def weather_for_hour(site, hour_start_utc, ghi_w_m2, air_temperature_c, wind_speed_m_s):
+    """One measured hour [t, t + 1 h) as the solar chain's input.
+
+    The dataset's sunlight is the AVERAGE over the hour. The sun moves during the
+    hour, so we take its position averaged over the part of the hour when it is
+    up (12 samples, one in the middle of each 5 minutes): at dawn that is the
+    end of the hour, not its middle, when the sun may still be below the horizon.
+    The measured GHI is split into beam (DNI) and sky light (DHI) with DISC.
+    """
+    start = pd.Timestamp(hour_start_utc)
+    start = start.tz_localize("UTC") if start.tzinfo is None else start.tz_convert("UTC")
+    times = start + pd.to_timedelta(np.arange(2.5, 60, 5), unit="min")
+    position = solarposition.get_solarposition(times, site.latitude, site.longitude, altitude=site.elevation_m)
+    up = (position["apparent_elevation"] > 0).to_numpy()
+    middle = start + pd.Timedelta(minutes=30)
+    local = middle.tz_convert(site.zone).to_pydatetime()
+
+    if not up.any() or ghi_w_m2 <= 0.0:
+        row = position.iloc[len(position) // 2]
+        sun = SunPosition(elevation=float(row["apparent_elevation"]), azimuth=float(row["azimuth"]),
+                          zenith=float(row["zenith"]), apparent_zenith=max(float(row["apparent_zenith"]), 90.0))
+        return HourWeather(middle.to_pydatetime(), local, sun, 0.0, 0.0, 0.0, 0.0, 40.0,
+                           float(air_temperature_c), float(wind_speed_m_s))
+
+    lit = position[up]
+    angle = np.radians(lit["azimuth"].to_numpy())
+    azimuth = float(np.degrees(np.arctan2(np.sin(angle).mean(), np.cos(angle).mean())) % 360.0)
+    apparent_zenith = float(lit["apparent_zenith"].mean())
+    sun = SunPosition(elevation=90.0 - apparent_zenith, azimuth=azimuth,
+                      zenith=float(lit["zenith"].mean()), apparent_zenith=apparent_zenith)
+    pressure = float(atmosphere.alt2pres(site.elevation_m))
+    dni, dhi = split_ghi(float(ghi_w_m2), apparent_zenith, local.timetuple().tm_yday, pressure)
+    return HourWeather(
+        when_utc=middle.to_pydatetime(),
+        local=local,
+        sun=sun,
+        ghi=float(ghi_w_m2), dni=dni, dhi=dhi,
+        dni_extra=float(irradiance.get_extra_radiation(middle)),
+        airmass=float(atmosphere.get_relative_airmass(apparent_zenith)),
+        air_temperature_c=float(air_temperature_c),
+        wind_speed_m_s=float(wind_speed_m_s),
+    )
 
 
 # ======================================================================

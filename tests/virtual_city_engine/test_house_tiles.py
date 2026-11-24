@@ -92,3 +92,32 @@ def test_twenty_seeded_tiles_add_up_to_the_town_every_hour():
     weights = normalize_size_factors(draw_size_factors(20, 0.8, 1.2, seed=2026), np.full(20, 100))
     tiles = tile_demand_kw(town, weights, [f"homes_{i:02d}" for i in range(1, 21)])
     assert np.allclose(tiles.sum(axis=1), town, rtol=0, atol=1e-9)
+
+
+# ---------------------------------------------------------------- the town's tiles from config/city.yaml
+
+def test_the_town_has_twenty_seeded_tiles_from_config():
+    from smart_grid.virtual_city_engine.house_tiles import load_house_tiles
+
+    tiles = load_house_tiles()
+    assert len(tiles.ids) == 20 and tiles.total_homes == 2000
+    assert tiles.ids[0] == "homes_01"                          # the app's tile ids
+    assert 0.8 <= tiles.size_factors.min() and tiles.size_factors.max() <= 1.2
+    assert 5.0 <= tiles.panel_kw_per_home.min() and tiles.panel_kw_per_home.max() <= 7.0
+    assert tiles.weights.sum() == pytest.approx(1.0, abs=1e-12)
+    again = load_house_tiles()                                 # same seed, same city
+    assert np.array_equal(tiles.weights, again.weights)
+    assert np.array_equal(tiles.panel_kw_per_home, again.panel_kw_per_home)
+
+
+def test_one_thousand_houses_halves_the_town_but_not_the_shares():
+    import copy
+
+    from smart_grid.core.city import city_from_dict, read_city_config
+    from smart_grid.virtual_city_engine.house_tiles import load_house_tiles
+
+    config = copy.deepcopy(read_city_config())
+    config["house_tiles"]["homes_per_tile"] = 50               # the one-line change
+    small = load_house_tiles(city_from_dict(config))
+    assert small.total_homes == 1000
+    assert np.allclose(small.weights, load_house_tiles().weights)   # equal homes: shares unchanged

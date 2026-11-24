@@ -104,3 +104,25 @@ class ReplayWeather:
             wind_m_s=self._value("wind_m_s", s),
             clear_sky_index=self._value("clear_sky_index", s),
         )
+
+
+# ======================================================================
+# Step 2: every house tile's demand, rooftop solar and net load
+# ======================================================================
+
+def tile_hour(tiles, fleet, hour_weather, town_houses_kw: float) -> pd.DataFrame:
+    """One hour, one row per tile: demand, rooftop solar and net load, in kW.
+
+    tiles           virtual_city_engine.house_tiles.HouseTiles (shares and panel sizes)
+    fleet           solar.rooftop_solar.RooftopSolarFleet for the same tiles
+    hour_weather    solar.rooftop_solar.weather_for_hour(...) for this hour
+    town_houses_kw  the town's total house demand this hour
+
+    net = demand - solar: positive means the tile draws from the grid,
+    negative means its roofs push power back into it.
+    """
+    demand = town_houses_kw * tiles.weights
+    output = fleet.update(hour_weather)
+    solar = np.array([output.tile_ac_kw[tile_id] for tile_id in tiles.ids])
+    return pd.DataFrame({"homes": tiles.homes, "demand_kw": demand, "solar_kw": solar,
+                         "net_kw": demand - solar}, index=pd.Index(tiles.ids, name="tile"))

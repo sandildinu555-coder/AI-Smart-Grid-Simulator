@@ -269,12 +269,15 @@ class City:
 DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "config" / "city.yaml"
 
 
+def read_city_config(path=DEFAULT_CONFIG):
+    """config/city.yaml as a plain dict."""
+    with open(path, encoding="utf-8") as file:
+        return yaml.safe_load(file)
+
+
 def load_city(path=DEFAULT_CONFIG):
     """Read a city.yaml file and build the City."""
-    with open(path, encoding="utf-8") as file:
-        data = yaml.safe_load(file)
-
-    return city_from_dict(data)
+    return city_from_dict(read_city_config(path))
 
 
 def city_from_dict(data):

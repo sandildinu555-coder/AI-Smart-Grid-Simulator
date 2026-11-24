@@ -553,3 +553,22 @@ Neither is visible in the current layout. Fix them only if they show up.
 - **`season_for` and `normalize_size_factors` were written by Claude** (Sandil chose build-first). Rewriting them is a drill in the walkthrough.
 
 **Why:** Houston's measured sunlight with Berea's sun angles would be physically wrong, and keeping two towns would double every config. The new folders put each kind of code in one place.
+
+## 2026-11-23 · Build night, step 2: house tiles and rooftop solar per tile
+
+**Decisions:**
+- **Tiles.** Each tile gets two seeded numbers in `config/city.yaml`:
+  - a size factor (uniform 0.8–1.2) that shares the town's house demand: w_i = homes_i × s_i ÷ Σ;
+  - a panel size (uniform 5–7 kW DC per home, mean 6 kW, the spec).
+- **Two house counts.** The dataset's 2,000 houses fix per-house kW = `houses_kw` ÷ 2,000. The town's homes come from the layout, so "1,000 houses" halves the town, not the dataset.
+- **Solar from measured hours.** `weather_for_hour()` feeds the unchanged PVWatts/SAM chain:
+  - the measured hourly GHI;
+  - its DISC split into beam and diffuse;
+  - the sun's position averaged over the sunlit part of the hour.
+
+  The default fleet (no per-tile sizes) gives exactly the old results.
+- **Per tile:** demand, solar, and net = demand − solar. Negative net means the tile exports.
+
+**Why the sunlit part of the hour:** at dawn the sun's mid-hour position can still be below the horizon while the hour's average sunlight is already positive. Using mid-hour would throw that light away.
+
+**Check:** on 8 June and 16 January 2024 the 20 tiles rebuild the town's demand and solar to within 10⁻¹² kW every hour. The figure is `docs/figures/step2_tiles_summer_winter.png`.

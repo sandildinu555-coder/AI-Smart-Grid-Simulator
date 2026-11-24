@@ -47,3 +47,20 @@ def test_clear_sky_index_is_measured_over_clear_and_capped():
 def test_a_missing_dataset_says_how_to_build_it(tmp_path):
     with pytest.raises(FileNotFoundError, match="build_dataset.py"):
         load_dataset(tmp_path / "nothing.csv")
+
+
+def test_tiles_add_up_and_net_is_demand_minus_solar():
+    from smart_grid.core.city import load_city
+    from smart_grid.solar.rooftop_solar import RooftopSolarFleet, weather_for_hour
+    from smart_grid.virtual_city_engine.engine import tile_hour
+    from smart_grid.virtual_city_engine.house_tiles import load_house_tiles
+
+    city = load_city()
+    tiles = load_house_tiles(city)
+    fleet = RooftopSolarFleet.from_city(city, dc_kw_per_home=tiles.panel_kw_per_home)
+    hour = weather_for_hour(SITE, "2024-06-08 18:00", 1000.0, 33.0, 3.0)
+    table = tile_hour(tiles, fleet, hour, town_houses_kw=4000.0)
+    assert table["demand_kw"].sum() == pytest.approx(4000.0)
+    assert table["solar_kw"].sum() == pytest.approx(fleet.update(hour).total_ac_kw)
+    assert np.allclose(table["net_kw"], table["demand_kw"] - table["solar_kw"])
+    assert (table["net_kw"] < 0).all()            # a sunny noon: every tile exports

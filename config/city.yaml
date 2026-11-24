@@ -108,7 +108,16 @@ house_tiles:
   pitch: [3, 3]            # distance between tiles: 2x2 block + 1-tile street
   size: [2, 2]
   homes_per_tile: 100      # 20 x 100 = 2,000 homes. "Make it 1,000 houses" = change to 50.
-  power_kw_per_home: -1.2  # fake average draw per home
+  power_kw_per_home: -1.2  # placeholder; the Virtual City Engine supplies the real draw
+  # Virtual City Engine: every tile gets two fixed, seeded numbers.
+  size_factor:             # how big its houses are; shares the town's house demand
+    low: 0.8               # (normalised so the tiles always add up to the town total)
+    high: 1.2
+    seed: 2026
+  panel_kw_per_home:       # rooftop solar on its roofs, kW DC per home
+    low: 5.0               # mean 6 kW, the CLAUDE.md spec
+    high: 7.0
+    seed: 2027
   feeder:
     from: substation       # the neighbourhood bus starts here...
     row: 14                # ...runs along this row, and drops down each column of tiles

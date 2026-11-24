@@ -21,6 +21,8 @@ the tiles add up to the town total (up to floating-point rounding, ~1e-12 kW).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 
@@ -79,3 +81,50 @@ def tile_demand_kw(town_kw: pd.Series, weights: np.ndarray, tile_ids: list[str])
     if len(weights) != len(tile_ids):
         raise ValueError(f"{len(weights)} weights for {len(tile_ids)} tiles")
     return pd.DataFrame(np.outer(town_kw.to_numpy(), weights), index=town_kw.index, columns=tile_ids)
+
+
+# ---------------------------------------------------------------- the town's tiles, from config
+
+@dataclass(frozen=True)
+class HouseTiles:
+    """The town's house tiles and their fixed, seeded numbers (config/city.yaml).
+
+    ids, homes               the app's tiles (homes_01 ... homes_20) and homes on each
+    size_factors, weights    raw size factor per tile, and its normalised share
+    panel_kw_per_home        rooftop solar on each tile's roofs, kW DC per home
+    """
+    ids: list
+    homes: np.ndarray
+    size_factors: np.ndarray
+    weights: np.ndarray
+    panel_kw_per_home: np.ndarray
+
+    @property
+    def total_homes(self) -> int:
+        return int(self.homes.sum())
+
+    def demand_kw(self, town_kw):
+        """Each tile's share of the town's house demand (a number, or a Series of hours)."""
+        if isinstance(town_kw, pd.Series):
+            return tile_demand_kw(town_kw, self.weights, self.ids)
+        return dict(zip(self.ids, (float(town_kw) * self.weights).tolist()))
+
+
+def load_house_tiles(city=None) -> HouseTiles:
+    """Build the tiles from config/city.yaml (or an already-loaded City)."""
+    from smart_grid.core.city import load_city, read_city_config   # engine side: no Pygame
+
+    city = city or load_city()
+    spec = read_city_config()["house_tiles"]
+    tiles = city.house_tiles
+    homes = np.array([tile.homes for tile in tiles], dtype=float)
+    size = spec["size_factor"]
+    panels = spec["panel_kw_per_home"]
+    factors = draw_size_factors(len(tiles), size["low"], size["high"], size["seed"])
+    return HouseTiles(
+        ids=[tile.id for tile in tiles],
+        homes=homes,
+        size_factors=factors,
+        weights=normalize_size_factors(factors, homes),
+        panel_kw_per_home=draw_size_factors(len(tiles), panels["low"], panels["high"], panels["seed"]),
+    )

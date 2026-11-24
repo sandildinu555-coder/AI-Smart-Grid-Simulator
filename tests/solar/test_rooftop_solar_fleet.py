@@ -1,5 +1,6 @@
 """The town's rooftop solar fleet: realistic mix, realistic power."""
 
+import math
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -116,3 +117,44 @@ def test_tile_totals_add_up(fleet, weather):
     out = fleet.update(weather.now(local("2026-06-21 12:00")))
     assert sum(out.tile_ac_kw.values()) == pytest.approx(out.total_ac_kw)
     assert set(out.tile_ac_kw) == set(fleet.tile_ids)
+
+
+# ---------------------------------------------------------------
+# Per-tile panel sizes and measured hours (the Virtual City Engine)
+# ---------------------------------------------------------------
+
+def test_each_tile_can_have_its_own_panel_size():
+    city = load_city()
+    sizes = np.where(np.arange(20) < 10, 5.0, 7.0)                 # half the tiles 5 kW, half 7 kW
+    fleet = RooftopSolarFleet.from_city(city, dc_kw_per_home=sizes)
+    per_tile = {t: fleet.roofs.pdc0_w[fleet.tile_index == i].sum() / 1000 / 100
+                for i, t in enumerate(fleet.tile_ids)}
+    small, big = per_tile[fleet.tile_ids[0]], per_tile[fleet.tile_ids[-1]]
+    assert small == pytest.approx(5.0, abs=0.25) and big == pytest.approx(7.0, abs=0.25)   # whole panels
+
+
+def test_a_measured_hour_conserves_its_sunlight():
+    from smart_grid.core.site import load_site
+    from smart_grid.solar.rooftop_solar import weather_for_hour
+
+    hour = weather_for_hour(load_site(), "2024-06-08 18:00", 1000.0, 33.0, 3.0)   # 13:00 CDT
+    cos_z = math.cos(math.radians(hour.sun.apparent_zenith))
+    assert hour.dni * cos_z + hour.dhi == pytest.approx(1000.0)
+    assert hour.sun.apparent_zenith < 15                                         # sun high at noon
+
+
+def test_dawn_uses_the_sunlit_part_of_the_hour():
+    from smart_grid.core.site import load_site
+    from smart_grid.solar.rooftop_solar import weather_for_hour
+
+    # 06:00-07:00 CDT on 8 June: the sun rises ~06:20, so the hour's sun sits above the horizon.
+    hour = weather_for_hour(load_site(), "2024-06-08 11:00", 60.0, 26.0, 2.0)
+    assert hour.sun.apparent_zenith < 90 and hour.ghi == 60.0
+
+
+def test_night_hours_make_nothing(fleet):
+    from smart_grid.core.site import load_site
+    from smart_grid.solar.rooftop_solar import weather_for_hour
+
+    hour = weather_for_hour(load_site(), "2024-06-09 06:00", 0.0, 27.0, 2.0)     # 01:00 CDT
+    assert fleet.update(hour).total_ac_kw == 0.0
