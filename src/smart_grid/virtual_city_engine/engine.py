@@ -10,6 +10,7 @@ Engine side: never imports Pygame.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -79,8 +80,8 @@ class ReplayWeather:
                                    dtype=float)
         self._columns = {name: table[name].to_numpy(dtype=float) for name in
                          ("temp_c", "humidity_pct", "precip_mm", "cloud_pct", "wind_m_s", "solar_w_m2")}
-        clear = clear_sky_hourly(site, self.hours)
-        self._columns["clear_sky_index"] = clear_sky_index(self._columns["solar_w_m2"], clear)
+        self.clear_w_m2 = clear_sky_hourly(site, self.hours)          # kept: the engine reuses it
+        self._columns["clear_sky_index"] = clear_sky_index(self._columns["solar_w_m2"], self.clear_w_m2)
 
     @property
     def first_hour_utc(self):
@@ -126,3 +127,276 @@ def tile_hour(tiles, fleet, hour_weather, town_houses_kw: float) -> pd.DataFrame
     solar = np.array([output.tile_ac_kw[tile_id] for tile_id in tiles.ids])
     return pd.DataFrame({"homes": tiles.homes, "demand_kw": demand, "solar_kw": solar,
                          "net_kw": demand - solar}, index=pd.Index(tiles.ids, name="tile"))
+
+
+# ======================================================================
+# Step 4: the Virtual City Engine
+# ======================================================================
+
+FACILITIES_CSV = ROOT / "data_for_city" / "processed" / "dream_city_facilities_hourly_2022_2024.csv"
+DEMAND_MODEL = ROOT / "models" / "demand_model.joblib"
+WEATHER_COLUMNS = ("temp_c", "humidity_pct", "precip_mm", "cloud_pct", "solar_w_m2", "wind_m_s")
+SLIDER_COLUMNS = {"temperature": "temp_c", "cloud": "cloud_pct", "rain": "precip_mm", "wind": "wind_m_s"}
+DATASET_HOUSES = 2000          # the dataset's own house count (config/dataset.yaml houses.count)
+HISTORY = 168                  # hours of weather the demand model looks back over
+
+
+def load_facilities(path: Path = FACILITIES_CSV) -> pd.DataFrame:
+    """Each facility's kW per hour (the dataset's companion file), indexed by UTC hour."""
+    if not Path(path).exists():
+        raise FileNotFoundError(f"{path} is missing. Rebuild the dataset:\n    python scripts/build_dataset.py")
+    table = pd.read_csv(path)
+    table.index = pd.DatetimeIndex(pd.to_datetime(table.pop("timestamp_utc"), utc=True), name="hour_utc")
+    table.columns = [column.removesuffix("_kw") for column in table.columns]
+    return table
+
+
+def facility_shares(facilities: pd.DataFrame, train_last_date: str = "2023-12-31") -> pd.DataFrame:
+    """Each facility's share of business_kw for every (local hour, weekend, season),
+    averaged over the TRAINING years only. Generate mode uses it to split the demand
+    model's business_kw into buildings."""
+    local = facilities.index.tz_convert("America/Chicago")
+    train = local.strftime("%Y-%m-%d") <= train_last_date
+    rows = facilities[train]
+    shares = rows.div(rows.sum(axis=1), axis=0)
+    loc = local[train]
+    keys = [loc.hour, loc.day_of_week >= 5, np.array(["winter", "spring", "summer", "fall"])[(loc.month % 12) // 3]]
+    return shares.groupby(keys).mean()
+
+
+@dataclass(frozen=True)
+class CityState:
+    """Everything the city is doing during one hour (all power in kW, averaged over the hour)."""
+    hour_utc: pd.Timestamp
+    local: object                      # the hour's start, Houston time
+    mode: str                          # "replay" or "generate"
+    weather: dict                      # this hour's weather after any slider override
+    overridden: tuple                  # which weather values a slider is setting
+    tiles: pd.DataFrame                # per house tile: homes, demand_kw, solar_kw, net_kw
+    solar: object                      # the rooftop fleet's full output (FleetOutput)
+    facilities_kw: dict                # hospital, police, school, town_hall, mall
+    data_center_kw: float
+    nuclear_kw: float
+    demand_source: str                 # where the demand came from (see VirtualCityEngine)
+
+    @property
+    def houses_kw(self):
+        return float(self.tiles["demand_kw"].sum())
+
+    @property
+    def rooftop_solar_kw(self):
+        return float(self.tiles["solar_kw"].sum())
+
+    @property
+    def business_kw(self):
+        return float(sum(self.facilities_kw.values()))
+
+    @property
+    def total_demand_kw(self):
+        """Everything the town uses: houses + facilities + data center."""
+        return self.houses_kw + self.business_kw + self.data_center_kw
+
+    @property
+    def supply_kw(self):
+        """Everything feeding the town: the reactor plus every rooftop."""
+        return self.nuclear_kw + self.rooftop_solar_kw
+
+    @property
+    def delta_kw(self):
+        """dP = supply - demand. Positive: surplus (frequency would rise); negative: shortage."""
+        return self.supply_kw - self.total_demand_kw
+
+
+class VirtualCityEngine:
+    """Dream City, hour by hour. The engine never imports Pygame.
+
+    mode="replay"    the real Houston hours of 2022-2024 (the dataset): weather, house
+                     demand and every facility, exactly as they were.
+    mode="generate"  new weather from the weather generator (step 5); demand from the
+                     demand model.
+
+    A Control Panel slider overrides a weather value (set_override). In replay the
+    hour's demand then becomes:
+        real demand x model(weather with the override) / model(the real weather)
+    so the slider changes demand the way the model learned, while the hour keeps
+    its own real quirks. An override enters the weather history from the hour it
+    was set, so a heat wave you start keeps warming the houses over the next hours.
+
+    step() advances one hour; state_at(t) jumps to the hour holding t (cached).
+    """
+
+    def __init__(self, mode="replay", start=None, seed=2026, city=None, dataset=None, facilities=None,
+                 demand_model=None, generator=None):
+        from smart_grid.core.city import load_city, read_city_config
+        from smart_grid.core.site import load_site
+        from smart_grid.solar.rooftop_solar import RooftopSolarFleet
+        from smart_grid.virtual_city_engine.house_tiles import load_house_tiles
+
+        if mode not in ("replay", "generate"):
+            raise ValueError(f"mode must be 'replay' or 'generate', got {mode!r}")
+        self.site = load_site()
+        self.city = city or load_city()
+        self.tiles = load_house_tiles(self.city)
+        self.fleet = RooftopSolarFleet.from_city(self.city, dc_kw_per_home=self.tiles.panel_kw_per_home)
+        self.table = dataset if dataset is not None else load_dataset()
+        self.facilities = facilities if facilities is not None else load_facilities()
+        self.replay = ReplayWeather(self.table, self.site)
+        self._clear = pd.Series(self.replay.clear_w_m2, index=self.table.index)
+        self._shares = facility_shares(self.facilities)
+        self.seed = seed
+        self.generator = generator
+        self._demand_model = demand_model
+        self.mode = mode
+        if mode == "generate" and generator is None:
+            raise RuntimeError("generate mode needs a weather generator")
+
+        placeholders = {b["id"]: float(b.get("power_kw", 0.0)) for b in read_city_config()["buildings"]}
+        self.data_center_kw = -placeholders.get("data_center", 0.0)      # stored as a draw (negative)
+        self.nuclear_kw = placeholders.get("nuclear", 0.0)
+
+        self.overrides = {}            # weather column -> value in real units
+        self.override_since = {}       # weather column -> first UTC hour it applies
+        self._cache = {}
+        first = self.table.index[0]
+        self.hour = self._clamp(pd.Timestamp(start).tz_convert("UTC").floor("h") if start is not None else first)
+
+    # ------------------------------------------------------------------ settings
+
+    @property
+    def demand_model(self):
+        """The saved demand model (models/demand_model.joblib), loaded on first use."""
+        if self._demand_model is None:
+            from smart_grid.virtual_city_engine.demand_model import load
+            try:
+                self._demand_model = load(DEMAND_MODEL)
+            except FileNotFoundError:
+                self._demand_model = False          # remembered: no model, sliders can't change demand
+        return self._demand_model or None
+
+    def set_mode(self, mode):
+        if mode == "generate" and self.generator is None:
+            raise RuntimeError("generate mode needs a weather generator")
+        if mode not in ("replay", "generate"):
+            raise ValueError(f"mode must be 'replay' or 'generate', got {mode!r}")
+        self.mode = mode
+        self._cache.clear()
+
+    def set_override(self, name, value, since_utc=None):
+        """A slider sets (value in real units) or releases (None) one weather value.
+        name: "temperature", "cloud", "rain", "wind" (or the column name)."""
+        column = SLIDER_COLUMNS.get(name, name)
+        if column not in WEATHER_COLUMNS:
+            raise ValueError(f"unknown weather value {name!r}")
+        if value is None:
+            self.overrides.pop(column, None)
+            self.override_since.pop(column, None)
+        else:
+            if column not in self.overrides:
+                since = since_utc if since_utc is not None else self.hour
+                self.override_since[column] = pd.Timestamp(since).tz_convert("UTC").floor("h")
+            self.overrides[column] = float(value)
+        self._cache.clear()
+
+    def clear_overrides(self):
+        self.overrides.clear()
+        self.override_since.clear()
+        self._cache.clear()
+
+    # ------------------------------------------------------------------ time
+
+    def _clamp(self, hour):
+        return min(max(hour, self.table.index[0]), self.table.index[-1])
+
+    def step(self) -> CityState:
+        """Advance one hour and return the city during it."""
+        self.hour = self._clamp(self.hour + HOUR)
+        return self.state_at(self.hour)
+
+    def state_at(self, when_utc) -> CityState:
+        """The city during the hour that holds `when_utc` (computed once, then cached)."""
+        hour = self._clamp(pd.Timestamp(when_utc).tz_convert("UTC").floor("h"))
+        key = (hour, self.mode, tuple(sorted(self.overrides.items())))
+        if key not in self._cache:
+            if len(self._cache) > 48:
+                self._cache.clear()
+            self._cache[key] = self._compute(hour)
+        return self._cache[key]
+
+    def base_weather(self):
+        """What AUTO follows in the live weather, at any moment (smooth between hours)."""
+        return self.replay if self.mode == "replay" else self.generator
+
+    # ------------------------------------------------------------------ the hour
+
+    def _base_history(self, hour) -> pd.DataFrame:
+        """The weather of the HISTORY hours ending at `hour`, before any slider."""
+        if self.mode == "generate":
+            return self.generator.history(hour, HISTORY)
+        return self.table.loc[:hour, list(WEATHER_COLUMNS)].iloc[-HISTORY:]
+
+    def _with_overrides(self, history: pd.DataFrame) -> pd.DataFrame:
+        """The same hours with each override applied from the hour it was set.
+        A cloud or rain slider also resets the sunlight to Kasten & Czeplak's."""
+        history = history.copy()
+        sky_changed = np.zeros(len(history), dtype=bool)
+        for column, value in self.overrides.items():
+            active = history.index >= self.override_since[column]
+            history.loc[active, column] = value
+            if column in ("cloud_pct", "precip_mm"):
+                sky_changed |= active
+        if sky_changed.any():
+            rows = history.index[sky_changed]
+            cover = history.loc[rows, "cloud_pct"].to_numpy() / 100.0
+            if "precip_mm" in self.overrides:
+                rain = history.loc[rows, "precip_mm"].to_numpy()
+                cover = np.where(rain > 0, np.maximum(cover, 0.8 + 0.2 * np.minimum(1.0, rain / 2.5)), cover)
+            history.loc[rows, "cloud_pct"] = cover * 100.0
+            clear = self._clear.reindex(rows)
+            if clear.isna().any():
+                clear = pd.Series(clear_sky_hourly(self.site, rows), index=rows)
+            history.loc[rows, "solar_w_m2"] = clear.to_numpy() * (1.0 - 0.75 * cover ** 3.4)
+        return history
+
+    def _compute(self, hour) -> CityState:
+        from smart_grid.solar.rooftop_solar import weather_for_hour
+
+        base = self._base_history(hour)
+        effective = self._with_overrides(base) if self.overrides else base
+        weather = effective.iloc[-1].to_dict()
+        overridden = tuple(sorted(c for c, since in self.override_since.items() if hour >= since))
+        # The model (and PyTorch) only loads when something needs it: a slider or generate mode.
+        model = self.demand_model if (overridden or self.mode == "generate") else None
+
+        if self.mode == "replay":
+            per_house = float(self.table.at[hour, "houses_kw"]) / DATASET_HOUSES
+            facilities = self.facilities.loc[hour].to_dict()
+            source = "dataset"
+            if overridden and model is not None:
+                ratio = (model.predict(effective).iloc[-1] / model.predict(base).iloc[-1]).to_dict()
+                per_house *= ratio["per_house_kw"]
+                facilities = {name: kw * ratio["business_kw"] for name, kw in facilities.items()}
+                source = "dataset x model ratio"
+            elif overridden:
+                source = "dataset (no demand model: run scripts/train_demand.py)"
+        else:
+            if model is None:
+                raise RuntimeError("generate mode needs the demand model: python scripts/train_demand.py")
+            predicted = model.predict(effective).iloc[-1]
+            per_house = float(predicted["per_house_kw"])
+            local = hour.tz_convert("America/Chicago")
+            season = ("winter", "spring", "summer", "fall")[(local.month % 12) // 3]
+            shares = self._shares.loc[(local.hour, local.day_of_week >= 5, season)]
+            facilities = (shares * float(predicted["business_kw"])).to_dict()
+            source = "model"
+
+        town = per_house * self.tiles.total_homes
+        sky = weather_for_hour(self.site, hour, weather["solar_w_m2"], weather["temp_c"], weather["wind_m_s"])
+        output = self.fleet.update(sky)
+        solar = np.array([output.tile_ac_kw[t] for t in self.tiles.ids])
+        demand = town * self.tiles.weights
+        tiles = pd.DataFrame({"homes": self.tiles.homes, "demand_kw": demand, "solar_kw": solar,
+                              "net_kw": demand - solar}, index=pd.Index(self.tiles.ids, name="tile"))
+        return CityState(hour_utc=hour, local=hour.tz_convert(self.site.zone).to_pydatetime(), mode=self.mode,
+                         weather=weather, overridden=overridden, tiles=tiles, solar=output,
+                         facilities_kw={k: float(v) for k, v in facilities.items()},
+                         data_center_kw=self.data_center_kw, nuclear_kw=self.nuclear_kw, demand_source=source)

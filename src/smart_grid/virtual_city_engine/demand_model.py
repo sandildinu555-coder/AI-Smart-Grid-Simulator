@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import joblib
@@ -59,6 +60,12 @@ def degrees(temp_c):
     return np.maximum(HEATING_BELOW_C - temp_c, 0.0), np.maximum(temp_c - COOLING_ABOVE_C, 0.0)
 
 
+@lru_cache(maxsize=1)
+def _holidays():
+    """US federal holidays 2000-2040, worked out once (the engine asks every hour)."""
+    return USFederalHolidayCalendar().holidays(start="2000-01-01", end="2040-12-31")
+
+
 def make_features(weather: pd.DataFrame) -> pd.DataFrame:
     """Model inputs for every row of an hourly weather table (index = UTC hour start).
 
@@ -76,8 +83,7 @@ def make_features(weather: pd.DataFrame) -> pd.DataFrame:
     features["doy_sin"] = np.sin(2 * np.pi * local.day_of_year / 365.25)
     features["doy_cos"] = np.cos(2 * np.pi * local.day_of_year / 365.25)
     features["is_weekend"] = (local.day_of_week >= 5).astype(float)
-    holidays = USFederalHolidayCalendar().holidays(start="2000-01-01", end="2040-12-31")
-    features["is_holiday"] = local.normalize().tz_localize(None).isin(holidays).astype(float)
+    features["is_holiday"] = local.normalize().tz_localize(None).isin(_holidays()).astype(float)
 
     for column in WEATHER:
         features[column] = weather[column].to_numpy(dtype=float)

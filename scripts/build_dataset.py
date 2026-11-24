@@ -56,6 +56,9 @@ CONFIG_PATH = ROOT / "config" / "dataset.yaml"
 CITY_CONFIG_PATH = ROOT / "config" / "city.yaml"     # the site: where and which time zone
 RAW_DIR = ROOT / "data_for_city" / "raw"
 OUTPUT_CSV = ROOT / "data_for_city" / "processed" / "dream_city_hourly_2022_2024.csv"
+# Companion file: each facility's own kW (business_kw is their sum). The Virtual
+# City Engine uses it to show every building; the main CSV keeps its 17 columns.
+FACILITIES_CSV = ROOT / "data_for_city" / "processed" / "dream_city_facilities_hourly_2022_2024.csv"
 FIGURES_DIR = ROOT / "data_for_city" / "figures"
 
 USER_AGENT = "dream-city-dataset-builder/1.0 (python-requests)"
@@ -765,6 +768,10 @@ def main(argv: list[str] | None = None) -> None:
     OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(OUTPUT_CSV, index=False)
     print(f"    {OUTPUT_CSV.relative_to(ROOT)}  ({OUTPUT_CSV.stat().st_size / 1e6:.1f} MB)")
+    facilities = facilities_kw.round(2).add_suffix("_kw")
+    facilities.insert(0, "timestamp_utc", hours)
+    facilities.to_csv(FACILITIES_CSV, index=False)
+    print(f"    {FACILITIES_CSV.relative_to(ROOT)}  (each facility's kW; they sum to business_kw)")
     for month, pick, name in [(7, "max", "july"), (1, "min", "january")]:
         first_day = extreme_week(table, month, "temp_c", pick)
         last_day = first_day + pd.Timedelta(days=6)

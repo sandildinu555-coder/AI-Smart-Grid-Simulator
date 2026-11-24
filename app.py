@@ -1,25 +1,28 @@
 """Dream City: a Houston suburb on a smart grid. Run:  python app.py
 
 The Pygame window only draws. Everything it shows comes from the engine side
-(src/smart_grid): the sky, the real Houston weather the Virtual City Engine
-replays, rooftop solar, and the city layout in config/city.yaml.
+(src/smart_grid): the Virtual City Engine (weather, every house tile's demand,
+rooftop solar and net load, the facilities, supply and dP), the sky, and the
+city layout in config/city.yaml. The Control Panel sliders become engine
+overrides, so demand reacts through the demand model.
 """
 
 import argparse
 import sys
+from datetime import datetime
 
 import numpy as np
 import pygame
 
 from ui.camera import Camera
-from smart_grid.solar.rooftop_solar import RooftopSolarFleet
 from smart_grid.core.clock import SimulationClock
 from smart_grid.core.astronomy import moon_state, sky_phase
-from smart_grid.core.city import HouseTile, load_city
+from smart_grid.core.city import HouseTile
 from smart_grid.core.conditions import LiveWeather
 from smart_grid.core.site import load_site, load_start_time
 from smart_grid.core.sky import SkyModel
-from smart_grid.virtual_city_engine.engine import ReplayWeather, load_dataset
+from smart_grid.core.conditions import cloud_percent, rain_mm_h, temperature_c, wind_m_s
+from smart_grid.virtual_city_engine.engine import VirtualCityEngine
 from ui.city_view import CityView
 from ui.control_panel import ControlPanel
 from ui.lighting import Lighting
@@ -35,7 +38,6 @@ NOMINAL_FREQUENCY_HZ = 60.0
 DRAG_THRESHOLD = 5           # pixels a press must move before it counts as a drag
 ZOOM_PER_WHEEL_STEP = 1.15   # one scroll notch zooms 15%
 START_ZOOM_FACTOR = 1.35     # how far past "whole map" the app opens
-PV_UPDATE_SIM_SECONDS = 60   # recompute rooftop solar once per simulated minute
 
 BACKGROUND = (18, 28, 42)
 HEADER_COLOUR = (12, 20, 32)
@@ -100,7 +102,7 @@ def format_power(kw):
 COMPASS_NAMES = {"south": "S", "west": "W", "east": "E"}
 
 
-def draw_inspector(screen, font, building, pv, fleet, summaries, tile_sun):
+def draw_inspector(screen, font, building, state, engine, summaries, tile_sun):
     panel = pygame.Rect(1070, 255, 180, 300)
 
     pygame.draw.rect(
@@ -122,37 +124,41 @@ def draw_inspector(screen, font, building, pv, fleet, summaries, tile_sun):
 
     tier = building.tier if building.tier is not None else "-"
 
-    details = [
-        building.name,
-        f"Type: {building.label}",
-        f"Shed tier: {tier}",
-        f"Power: {format_power(building.power_kw)} (fake)",
-    ]
-
     if isinstance(building, HouseTile):
-        # Real rooftop solar (smart_grid.solar.rooftop_solar), for this tile's homes.
+        # This tile this hour, from the Virtual City Engine.
         if building.id not in summaries:
-            summaries[building.id] = fleet.tile_summary(building.id)
+            summaries[building.id] = engine.fleet.tile_summary(building.id)
         summary = summaries[building.id]
-
-        pv_kw = pv.tile_ac_kw[building.id]
-        top_panel, top_share = summary["panels"][0]
+        row = state.tiles.loc[building.id]
+        i = engine.tiles.ids.index(building.id)
         roofs = ", ".join(f"{share * 100:.0f}% {COMPASS_NAMES.get(name, name)}"
                           for name, share in summary["orientation"])
         sun = tile_sun.get(building.id, 1.0)
         overhead = "sunny" if sun > 0.7 else "cloud shadow" if sun < 0.3 else "cloud edge"
-
-        details += [
-            f"Homes: {building.homes}",
-            f"Solar now: {format_power(pv_kw)}",
-            f"Per home: {pv_kw / building.homes:.2f} kW",
-            f"Panel temp: {pv.tile_cell_temp_c[building.id]:.0f} C",
+        net = row["net_kw"]
+        details = [
+            building.name,
+            f"{building.homes} homes, shed tier {tier}",
+            f"Demand: {format_power(row['demand_kw'])}",
+            f"Solar: {format_power(row['solar_kw'])}",
+            f"Net: {format_power(net)}" + (" (exporting)" if net < 0 else ""),
+            f"Panels {engine.tiles.panel_kw_per_home[i]:.1f} kW/home, "
+            f"{state.solar.tile_cell_temp_c[building.id]:.0f} C",
+            f"Size factor {engine.tiles.size_factors[i]:.2f}",
             f"Sky above: {overhead}",
-            f"Panels: {top_share * 100:.0f}% {top_panel.brand} {top_panel.model.split()[0]}",
             f"Roofs: {roofs}",
         ]
     else:
-        details.append(f"Tile: {building.col}, {building.row}")
+        details = [building.name, f"Type: {building.label}", f"Shed tier: {tier}"]
+        if building.id in state.facilities_kw:
+            details.append(f"Power: {format_power(state.facilities_kw[building.id])}")
+            details.append("(Dream City dataset)" if state.mode == "replay" else "(demand model)")
+        elif building.id == "data_center":
+            details.append(f"Power: {format_power(state.data_center_kw)} (placeholder)")
+        elif building.id == "nuclear":
+            details.append(f"Output: {format_power(state.nuclear_kw)} (placeholder)")
+        else:
+            details.append(f"Tile: {building.col}, {building.row}")
 
     y = 300
 
@@ -163,8 +169,8 @@ def draw_inspector(screen, font, building, pv, fleet, summaries, tile_sun):
         y += 2
 
 
-def draw_grid_summary(screen, font, balance, pv, total_homes):
-    """Supply, demand and the mismatch dP (still fake), plus real rooftop solar."""
+def draw_grid_summary(screen, font, state, total_homes):
+    """Supply, demand and the mismatch dP this hour, from the Virtual City Engine."""
     panel = pygame.Rect(1070, 565, 180, 145)
 
     pygame.draw.rect(
@@ -172,23 +178,23 @@ def draw_grid_summary(screen, font, balance, pv, total_homes):
     )
 
     draw_text(
-        screen, font, "GRID (FAKE DATA)",
+        screen, font, "GRID (ENGINE)",
         (1082, 574), SOLAR_COLOUR
     )
 
     draw_text(
         screen, font,
-        f"Supply: {format_power(balance['supply_kw'])}",
+        f"Supply: {format_power(state.supply_kw)}",
         (1082, 598)
     )
 
     draw_text(
         screen, font,
-        f"Demand: {format_power(balance['demand_kw'])}",
+        f"Demand: {format_power(state.total_demand_kw)}",
         (1082, 620)
     )
 
-    delta = balance["delta_kw"]
+    delta = state.delta_kw
     delta_colour = (120, 220, 140) if delta >= 0 else (240, 110, 110)
 
     draw_text(
@@ -199,7 +205,7 @@ def draw_grid_summary(screen, font, balance, pv, total_homes):
 
     draw_text(
         screen, font,
-        f"Rooftop solar: {format_power(pv.total_ac_kw)}",
+        f"Rooftop solar: {format_power(state.rooftop_solar_kw)}",
         (1082, 664), SOLAR_COLOUR
     )
 
@@ -210,16 +216,24 @@ def draw_grid_summary(screen, font, balance, pv, total_homes):
     )
 
 
-def main(max_frames=None):
-    """Run the app. max_frames stops it after that many frames (for start-up checks)."""
+def main(max_frames=None, screenshot=None, view="city", select=None, start=None):
+    """Run the app.
+
+    max_frames  stop after that many frames (start-up checks)
+    screenshot  save the last frame to this file (docs and checks)
+    view        open on "city", "graphs" or "control"
+    select      a building id to select at start, e.g. "homes_07"
+    start       a local start time instead of config/city.yaml's, e.g. "2024-07-08 08:00"
+    """
     # Where and when: Dream City, Houston, on a real calendar (config/city.yaml).
     site = load_site()
     try:
-        dataset = load_dataset()
+        start_time = load_start_time() if start is None else             datetime.fromisoformat(start).replace(tzinfo=site.zone)
+        engine = VirtualCityEngine(mode="replay", start=start_time)
     except FileNotFoundError as error:
         print(error)
         return 1
-    replay = ReplayWeather(dataset, site)
+    replay = engine.replay
 
     pygame.init()
 
@@ -231,22 +245,41 @@ def main(max_frames=None):
     frame_clock = pygame.time.Clock()
 
     # The clock replays real hours, so it stays inside the dataset (2022-2024).
-    simulation_clock = SimulationClock(load_start_time(), site.timezone,
+    simulation_clock = SimulationClock(start_time, site.timezone,
                                        earliest=replay.first_hour_utc, latest=replay.last_moment_utc)
 
-    # The city comes from config/city.yaml; the view only draws it.
-    city = load_city()
+    # The city comes from config/city.yaml (the engine read the same file); the view only draws it.
+    city = engine.city
 
     # The sky, the live weather (real Houston hours from the engine, plus the
     # Control Panel sliders) and real rooftop solar. All engine side: no Pygame.
     weather = SkyModel(site)
-    live = LiveWeather(weather, base=replay)
-    fleet = RooftopSolarFleet.from_city(city)
+    live = LiveWeather(weather, base=engine.base_weather())
     tile_summaries = {}
     tile_centres = np.array([tile.center for tile in city.house_tiles])
+    tile_ids = [tile.id for tile in city.house_tiles]
     tile_sun = {}
-    pv = None
-    pv_key = None
+
+    # The four sliders become engine overrides (real units, rounded so a drag
+    # doesn't recompute the city for every pixel).
+    slider_units = {"temperature": (temperature_c, 0.5), "cloud": (cloud_percent, 1.0),
+                    "rain": (rain_mm_h, 0.1), "wind": (wind_m_s, 0.5)}
+    applied = {}
+    last_now = None
+
+    def sync_overrides(now_utc):
+        nonlocal last_now
+        jumped = last_now is not None and abs((now_utc - last_now).total_seconds()) > 3 * 3600
+        last_now = now_utc
+        for name, (convert, step) in slider_units.items():
+            slider = getattr(live.controls, name)
+            value = None if slider is None else round(convert(slider) / step) * step
+            if jumped and value is not None:
+                engine.set_override(name, None)          # a jump in time restarts the override there
+                applied.pop(name, None)
+            if applied.get(name, "unset") != value:
+                engine.set_override(name, value, since_utc=now_utc)
+                applied[name] = value
 
     title_font = pygame.font.Font(None, 36)
     font = pygame.font.Font(None, 28)
@@ -307,8 +340,8 @@ def main(max_frames=None):
     camera.zoom_at(START_ZOOM_FACTOR, map_viewport.center)
     control_camera.zoom_at(1.15, control_viewport.center)
 
-    current_view = "city"
-    selected_building = None
+    current_view = view
+    selected_building = city.get(select) if select else None
 
     controls_open = False
     running = True
@@ -555,18 +588,12 @@ def main(max_frames=None):
             beam = 1.0 - live.shade(tile_centres[:, 0], tile_centres[:, 1], conditions)
         else:
             beam = np.full(len(tile_centres), 0.0 if conditions.cloud_fraction >= 1.0 else 1.0)
-        tile_sun = dict(zip(fleet.tile_ids, beam.tolist()))
+        tile_sun = dict(zip(tile_ids, beam.tolist()))
 
-        # Rooftop solar for all 2,000 homes (~2 ms): every frame while cloud
-        # shadows move, otherwise once per simulated minute or on any change.
-        key = (
-            None if partly_cloudy else int(now_utc.timestamp() // PV_UPDATE_SIM_SECONDS),
-            tuple(getattr(live.controls, name) for name in ("cloud", "rain", "wind", "temperature")),
-            round(conditions.panel_snow, 2), round(conditions.soiling, 3), round(conditions.albedo, 2),
-        )
-        if partly_cloudy or key != pv_key:
-            pv = fleet.update(conditions, tile_beam=beam if partly_cloudy else None)
-            pv_key = key
+        # The city this hour: every tile's demand, rooftop solar and net load,
+        # the facilities, supply and dP (computed once per sim hour, then cached).
+        sync_overrides(now_utc)
+        state = engine.state_at(now_utc)
 
         # Light the city as a sunny spot; on a partly cloudy day the moving
         # cloud shadows are drawn over it (ui/weather_fx.py).
@@ -623,7 +650,7 @@ def main(max_frames=None):
             screen, font,
             f"{simulation_clock.date_text}  |  "
             f"{simulation_clock.time_text} {simulation_clock.zone_text}",
-            (848, 18)
+            (848, 8)
         )
 
         status = (
@@ -638,7 +665,16 @@ def main(max_frames=None):
             f"{sky_phase(conditions.sun.elevation)}  |  "
             f"{conditions.air_temperature_c:.0f} °C, "
             f"{conditions.precip_name if conditions.precip_mm_h >= 0.05 else conditions.cloud_name}",
-            (848, 50), MUTED_COLOUR
+            (848, 36), MUTED_COLOUR
+        )
+
+        delta = state.delta_kw
+        draw_text(
+            screen, small_font,
+            f"Supply {format_power(state.supply_kw)}  |  Demand {format_power(state.total_demand_kw)}  |  "
+            f"dP {'+' if delta >= 0 else ''}{format_power(delta)}"
+            + ("" if state.mode == "replay" else "  |  GENERATED"),
+            (848, 60), (120, 220, 140) if delta >= 0 else (240, 110, 110)
         )
 
         pygame.draw.rect(
@@ -700,8 +736,8 @@ def main(max_frames=None):
                 screen,
                 small_font,
                 selected_building,
-                pv,
-                fleet,
+                state,
+                engine,
                 tile_summaries,
                 tile_sun,
             )
@@ -709,8 +745,7 @@ def main(max_frames=None):
             draw_grid_summary(
                 screen,
                 small_font,
-                city.balance_kw(),
-                pv,
+                state,
                 city.total_homes,
             )
 
@@ -720,7 +755,7 @@ def main(max_frames=None):
             )
 
         elif current_view == "control":
-            control_panel.draw(screen, simulation_clock, live, conditions, pv, fleet)
+            control_panel.draw(screen, simulation_clock, live, conditions, state, engine.fleet)
 
         else:
             draw_text(
@@ -818,8 +853,8 @@ def main(max_frames=None):
 
             draw_text(
                 screen, small_font,
-                f"Rooftop solar: {pv.total_ac_kw / 1000:.2f} MW "
-                f"of {fleet.dc_capacity_kw / 1000:.1f} MW panels",
+                f"Rooftop solar: {state.rooftop_solar_kw / 1000:.2f} MW "
+                f"of {engine.fleet.dc_capacity_kw / 1000:.1f} MW panels",
                 (910, 590), SOLAR_COLOUR
             )
 
@@ -861,6 +896,8 @@ def main(max_frames=None):
 
         pygame.display.flip()
 
+    if screenshot:
+        pygame.image.save(screen, screenshot)
     pygame.quit()
     return 0
 
@@ -869,4 +906,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Dream City: a Houston suburb on a smart grid.")
     parser.add_argument("--frames", type=int, default=None,
                         help="quit after this many frames (a quick start-up check)")
-    sys.exit(main(parser.parse_args().frames))
+    parser.add_argument("--screenshot", help="save the last frame to this image file")
+    parser.add_argument("--view", default="city", choices=["city", "graphs", "control"])
+    parser.add_argument("--select", help="a building id to select at start, e.g. homes_07")
+    parser.add_argument("--start", help='local start time, e.g. "2024-07-08 08:00"')
+    arguments = parser.parse_args()
+    sys.exit(main(arguments.frames, arguments.screenshot, arguments.view, arguments.select, arguments.start))

@@ -184,7 +184,8 @@ class ControlPanel:
         pygame.draw.rect(screen, ACCENT if active else BUTTON, rect, border_radius=7)
         self._text(screen, label, rect.center, font or self.small, centre=True)
 
-    def draw(self, screen, clock, live, conditions, pv, fleet):
+    def draw(self, screen, clock, live, conditions, state, fleet):
+        """state: the Virtual City Engine's CityState for this hour."""
         pygame.draw.rect(screen, (24, 36, 54), PANEL, border_radius=12)
 
         # --- Mode -------------------------------------------------------------
@@ -232,7 +233,7 @@ class ControlPanel:
             self._draw_slider(screen, name, live.controls, conditions, actual)
 
         # --- What the town feels ------------------------------------------------------
-        self._draw_readout(screen, conditions, pv, fleet)
+        self._draw_readout(screen, conditions, state, fleet)
 
     def _draw_slider(self, screen, name, controls, conditions, actual):
         y = self.slider_top[name]
@@ -275,22 +276,28 @@ class ControlPanel:
         fahrenheit = c.air_temperature_c * 9 / 5 + 32
         return f"{c.air_temperature_c:.1f} °C  /  {fahrenheit:.0f} °F"
 
-    def _draw_readout(self, screen, c, pv, fleet):
+    def _draw_readout(self, screen, c, state, fleet):
         box = pygame.Rect(X0 - 5, 556, 498, 158)
         pygame.draw.rect(screen, DARK, box, border_radius=8)
-        self._text(screen, "WHAT THE TOWN FEELS", (X0 + 6, 564), self.tiny, ACCENT)
+        self._text(screen, "WHAT THE TOWN DOES THIS HOUR (ENGINE)", (X0 + 6, 564), self.tiny, ACCENT)
 
-        temps = list(pv.tile_cell_temp_c.values())
+        temps = list(state.solar.tile_cell_temp_c.values())
         panel_temp = sum(temps) / len(temps) if temps else c.air_temperature_c
-        share = pv.total_ac_kw / fleet.dc_capacity_kw * 100 if fleet.dc_capacity_kw else 0
-        roads = "wet" if c.wetness > 0.2 else "dry"
+        solar = state.rooftop_solar_kw
+        share = solar / fleet.dc_capacity_kw * 100 if fleet.dc_capacity_kw else 0
+        source = {"dataset": "real 2022-2024 hour", "dataset x model ratio": "real hour x demand model (slider)",
+                  "model": "demand model (generated weather)"}.get(state.demand_source, state.demand_source)
 
         lines = [
-            (f"Rooftop solar: {pv.total_ac_kw / 1000:.2f} MW  ({share:.0f} % of {fleet.dc_capacity_kw / 1000:.1f} MW panels)", SOLAR),
-            (f"Sunlight: {c.ghi:.0f} W/m²  (clear sky {c.ghi_clear:.0f})  ·  {c.cloud_name}", TEXT),
-            (f"Panels: {panel_temp:.0f} °C  ·  snow {c.panel_snow * 100:.0f} %  ·  dirt {c.soiling * 100:.1f} %", TEXT),
-            (f"Ground: snow {c.ground_snow_cm:.1f} cm  ·  roads {roads}  ·  reflects {c.albedo * 100:.0f} % of light", TEXT),
-            (f"Falling: {c.precip_name}" + (f"  ({c.snowfall_cm_h:.1f} cm of snow per hour)" if c.snowfall_cm_h > 0.05 else ""), MUTED),
+            (f"Rooftop solar: {solar / 1000:.2f} MW  ({share:.0f} % of {fleet.dc_capacity_kw / 1000:.1f} MW panels, "
+             f"{panel_temp:.0f} °C)", SOLAR),
+            (f"Demand: houses {state.houses_kw / 1000:.2f} MW  ·  facilities {state.business_kw / 1000:.2f} MW  ·  "
+             f"data center {state.data_center_kw / 1000:.0f} MW", TEXT),
+            (f"Supply {state.supply_kw / 1000:.2f} MW  ·  demand {state.total_demand_kw / 1000:.2f} MW  ·  "
+             f"dP {state.delta_kw / 1000:+.2f} MW", TEXT),
+            (f"Sunlight: {c.ghi:.0f} W/m²  (clear sky {c.ghi_clear:.0f})  ·  {c.cloud_name}  ·  "
+             f"humidity {c.humidity_pct:.0f} %", TEXT),
+            (f"Demand from: {source}", MUTED),
         ]
         for i, (line, colour) in enumerate(lines):
             self._text(screen, line, (X0 + 6, 586 + i * 24), self.tiny, colour)
