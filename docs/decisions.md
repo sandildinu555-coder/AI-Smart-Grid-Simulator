@@ -572,3 +572,44 @@ Neither is visible in the current layout. Fix them only if they show up.
 **Why the sunlit part of the hour:** at dawn the sun's mid-hour position can still be below the horizon while the hour's average sunlight is already positive. Using mid-hour would throw that light away.
 
 **Check:** on 8 June and 16 January 2024 the 20 tiles rebuild the town's demand and solar to within 10⁻¹² kW every hour. The figure is `docs/figures/step2_tiles_summer_winter.png`.
+
+## 2026-11-23 · Build night, step 3: the demand model (weather + time → kW)
+
+**Decisions:**
+- **What it predicts:** one house's kW and the five facilities' kW, from the clock and the weather alone, never past demand. The engine has to answer "what if it were 40 °C?" for weather that never happened, so it can't know that weather's past demand.
+- **Features:**
+  - hour, weekday and day of year as sin/cos pairs, plus weekend and US federal holiday flags;
+  - humidity, cloud, sunlight, wind and rain;
+  - heating degrees max(0, 18 − T) and cooling degrees max(0, T − 22), now and for the mean temperature of the past 3, 24, 72 and 168 hours. Buildings store heat, so demand lags the weather.
+- **Protocol:**
+  - settings chosen by training on 2022 and scoring on 2023;
+  - every model refitted on 2022–23, with scalers fitted on training rows only;
+  - 2024 scored once.
+
+  The winner is the model with the best 2023 score that passes the slider test, so 2024 never chooses.
+- **Results on 2024** (one house / facilities):
+
+| Model | MAE kW | MAPE % | Slider |
+| --- | --- | --- | --- |
+| profile baseline | 0.298 / 49.1 | 20.9 / 6.8 | fail |
+| seasonal naive | 0.288 / 46.5 | 19.3 / 6.4 | — |
+| HistGradientBoosting | 0.123 / 21.1 | 8.1 / 2.9 | fail: jumps |
+| MLP | 0.110 / 18.5 | 7.4 / 2.5 | fail: dips below comfort level at 14.5 °C |
+| **structured MLP (winner)** | 0.129 / 22.7 | 8.5 / 3.1 | pass |
+
+  The seasonal-naive forecast uses real demand from a week earlier, so it is a reference, not an engine candidate.
+- **The structured MLP** = base + h1·H + h2·H² + c1·C + c2·C².
+  - H and C are the heating and cooling degrees, mixed with weights that can't be negative.
+  - The five coefficients come from a small network on everything else, each through softplus, so none can be negative.
+  - So it is monotonic away from the comfort band, continuous, never negative, and keeps rising past the hottest week it saw.
+
+**Why not the most accurate model:** the engine's sliders need physically valid answers. The plain MLP is 1.1 points of MAPE better on houses but says a week at 14.5 °C uses less power than one at 20 °C. Gradient boosting moves in steps and goes flat beyond the hottest weather it saw.
+
+**Flag: the slider test changed twice tonight, after I saw results.**
+1. The first jump check measured steepness, not jumps. It now measures how much a single step stands out from its neighbours.
+2. I added the hockey stick's defining property: each arm only rises away from 18–22 °C. That check is what caught the plain MLP.
+3. The business side only needs the air-conditioning arm: its ERCOT shapes barely react to cold.
+
+All numbers are reported in `docs/figures/step3_demand_scores.json`.
+
+**Flag: circular target.** The demand being learned is ERCOT's own weather-driven model output, so these errors look better than a real town's meters would.
