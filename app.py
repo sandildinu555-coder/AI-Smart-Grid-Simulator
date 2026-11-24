@@ -1,14 +1,25 @@
+"""Dream City: a Houston suburb on a smart grid. Run:  python app.py
+
+The Pygame window only draws. Everything it shows comes from the engine side
+(src/smart_grid): the sky, the real Houston weather the Virtual City Engine
+replays, rooftop solar, and the city layout in config/city.yaml.
+"""
+
+import argparse
+import sys
+
 import numpy as np
 import pygame
 
-from camera import Camera
-from roof_solar_model import RooftopSolarFleet
-from simulation_clock import SimulationClock
-from smart_grid.astronomy import moon_state, sky_phase
-from smart_grid.city import HouseTile, load_city
-from smart_grid.conditions import LiveWeather
-from smart_grid.site import load_site, load_start_time
-from smart_grid.weather import WeatherModel
+from ui.camera import Camera
+from smart_grid.solar.rooftop_solar import RooftopSolarFleet
+from smart_grid.core.clock import SimulationClock
+from smart_grid.core.astronomy import moon_state, sky_phase
+from smart_grid.core.city import HouseTile, load_city
+from smart_grid.core.conditions import LiveWeather
+from smart_grid.core.site import load_site, load_start_time
+from smart_grid.core.sky import SkyModel
+from smart_grid.virtual_city_engine.engine import ReplayWeather, load_dataset
 from ui.city_view import CityView
 from ui.control_panel import ControlPanel
 from ui.lighting import Lighting
@@ -119,7 +130,7 @@ def draw_inspector(screen, font, building, pv, fleet, summaries, tile_sun):
     ]
 
     if isinstance(building, HouseTile):
-        # Real rooftop solar from roof_solar_model.py, for this tile's 100 homes.
+        # Real rooftop solar (smart_grid.solar.rooftop_solar), for this tile's homes.
         if building.id not in summaries:
             summaries[building.id] = fleet.tile_summary(building.id)
         summary = summaries[building.id]
@@ -199,27 +210,37 @@ def draw_grid_summary(screen, font, balance, pv, total_homes):
     )
 
 
-def main():
+def main(max_frames=None):
+    """Run the app. max_frames stops it after that many frames (for start-up checks)."""
+    # Where and when: Dream City, Houston, on a real calendar (config/city.yaml).
+    site = load_site()
+    try:
+        dataset = load_dataset()
+    except FileNotFoundError as error:
+        print(error)
+        return 1
+    replay = ReplayWeather(dataset, site)
+
     pygame.init()
 
     screen = pygame.display.set_mode(
         (WINDOW_WIDTH, WINDOW_HEIGHT)
     )
-    pygame.display.set_caption("Smart Grid City — US Grid")
+    pygame.display.set_caption("Dream City — Houston smart grid")
 
     frame_clock = pygame.time.Clock()
 
-    # Where and when: Berea, Kentucky, on a real calendar (config/city.yaml).
-    site = load_site()
-    simulation_clock = SimulationClock(load_start_time(), site.timezone)
+    # The clock replays real hours, so it stays inside the dataset (2022-2024).
+    simulation_clock = SimulationClock(load_start_time(), site.timezone,
+                                       earliest=replay.first_hour_utc, latest=replay.last_moment_utc)
 
     # The city comes from config/city.yaml; the view only draws it.
     city = load_city()
 
-    # Real sky, live weather (the Control Panel sliders) and real rooftop
-    # solar. All engine side: no Pygame in these.
-    weather = WeatherModel(site)
-    live = LiveWeather(weather)
+    # The sky, the live weather (real Houston hours from the engine, plus the
+    # Control Panel sliders) and real rooftop solar. All engine side: no Pygame.
+    weather = SkyModel(site)
+    live = LiveWeather(weather, base=replay)
     fleet = RooftopSolarFleet.from_city(city)
     tile_summaries = {}
     tile_centres = np.array([tile.center for tile in city.house_tiles])
@@ -331,8 +352,12 @@ def main():
         current = live.controls.cloud if live.controls.cloud is not None else 0.0
         live.controls.set("cloud", current + step)
 
+    frames = 0
     while running:
         real_seconds = frame_clock.tick(FPS) / 1000.0
+        frames += 1
+        if max_frames is not None and frames > max_frames:
+            break
 
         # ------------------------------------------
         # Input events
@@ -520,7 +545,7 @@ def main():
         simulation_clock.update(real_seconds)
         now_utc = simulation_clock.now_utc
 
-        # The weather right now: Berea's sky plus the Control Panel sliders.
+        # The weather right now: the engine's real Houston hour plus the Control Panel sliders.
         conditions = live.step(now_utc)
         moon = moon_state(now_utc, site)
 
@@ -587,7 +612,7 @@ def main():
 
         draw_text(
             screen, title_font,
-            "SMART GRID CITY", (25, 27)
+            "DREAM CITY", (25, 27)
         )
 
         draw_button(screen, font, city_button, "CITY", current_view == "city")
@@ -654,7 +679,7 @@ def main():
                 conditions,
                 moon,
                 sun_paths[today],
-                "Berea, KY",
+                "Dream City, Houston TX",
             )
 
             draw_button(
@@ -837,7 +862,11 @@ def main():
         pygame.display.flip()
 
     pygame.quit()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Dream City: a Houston suburb on a smart grid.")
+    parser.add_argument("--frames", type=int, default=None,
+                        help="quit after this many frames (a quick start-up check)")
+    sys.exit(main(parser.parse_args().frames))

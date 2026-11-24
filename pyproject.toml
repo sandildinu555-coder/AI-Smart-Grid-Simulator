@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "smart-grid"
 version = "0.1.0"
-description = "AI smart grid simulator for a small Kentucky town"
+description = "Dream City: an AI smart grid simulator for a Houston suburb"
 requires-python = ">=3.12"
 
 # The engine package lives in src/smart_grid/.

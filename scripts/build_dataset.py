@@ -1,14 +1,14 @@
 """Build the Dream City dataset: one row per hour for a 2,000-house Houston suburb,
 from 2022-01-01 00:00 to 2024-12-31 23:00 Houston time (26,304 rows).
 
-Train on 2022-2023, test on 2024 (config/dream_city.yaml, `split`). Every
+Train on 2022-2023, test on 2024 (config/dataset.yaml, `split`). Every
 number this build FITS from the data uses the train dates only, so nothing
 from 2024 leaks into training.
 
 Run from the project folder:
 
-    python scripts/build_dream_city.py             # build; downloads only what is missing
-    python scripts/build_dream_city.py --refresh   # download every source again first
+    python scripts/build_dataset.py             # build; downloads only what is missing
+    python scripts/build_dataset.py --refresh   # download every source again first
 
 What it does, in order:
   1. Weather: NASA POWER hourly API, one request per year, in UTC.
@@ -17,7 +17,7 @@ What it does, in order:
   3. Residential mix: how many COAST homes ERCOT puts on each residential profile
      (snapshots from the train dates only).
   4. Scale: houses_kw = 2,000 houses at EIA's level; business_kw = five facilities,
-     each an ERCOT business shape sized with EIA CBECS 2018 (config/dream_city.yaml).
+     each an ERCOT business shape sized with EIA CBECS 2018 (config/dataset.yaml).
      The scale constants are fitted on the train hours only.
   5. Fill short gaps (and print how many), then add the calendar columns.
   6. Checks: row count, no missing or repeated hours, sensible ranges, DST days,
@@ -52,7 +52,8 @@ from pvlib.location import Location
 # ---------------------------------------------------------------- paths
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG_PATH = ROOT / "config" / "dream_city.yaml"
+CONFIG_PATH = ROOT / "config" / "dataset.yaml"
+CITY_CONFIG_PATH = ROOT / "config" / "city.yaml"     # the site: where and which time zone
 RAW_DIR = ROOT / "data_for_city" / "raw"
 OUTPUT_CSV = ROOT / "data_for_city" / "processed" / "dream_city_hourly_2022_2024.csv"
 FIGURES_DIR = ROOT / "data_for_city" / "figures"
@@ -117,6 +118,13 @@ OUTPUT_COLUMNS = [
     "temp_c", "humidity_pct", "precip_mm", "cloud_pct", "solar_w_m2", "wind_m_s",
     "houses_kw", "business_kw", "total_kw",
 ]
+
+
+def load_config() -> dict:
+    """config/dataset.yaml, plus the site (where, which time zone) from config/city.yaml."""
+    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    config["site"] = yaml.safe_load(CITY_CONFIG_PATH.read_text(encoding="utf-8"))["site"]
+    return config
 
 
 # ================================================================ downloads
@@ -377,7 +385,7 @@ def scale_houses(profiles_kw: pd.DataFrame, n_houses: int, weights: dict,
 
     SHAPE: the weighted blend of ERCOT's residential profiles.
     LEVEL: one constant k, so a house's average power over the FIT hours equals
-    `kwh_per_house_year` / 8,760 h (from EIA, set in config/dream_city.yaml).
+    `kwh_per_house_year` / 8,760 h (from EIA, set in config/dataset.yaml).
     `fit` is True for the training hours only: k is a fitted number, like a
     scaler, so the test year must not help choose it. k is then applied to every
     hour, which lets the test year show its own real difference from training.
@@ -468,9 +476,12 @@ def season_for(month: int) -> str:
     'summer' = Jun, Jul, Aug      'fall'   = Sep, Oct, Nov
     Raises ValueError for anything that is not a month number 1-12.
 
-    Sandil writes this one. Its test is tests/test_season_for.py.
+    Written by Claude on build night; rewriting it is a drill in docs/walkthrough.md.
+    Its test is tests/scripts/test_season_for.py.
     """
-    raise NotImplementedError("Sandil: write season_for, then run  pytest tests/test_season_for.py")
+    if month not in range(1, 13):
+        raise ValueError(f"month must be a whole number from 1 to 12, got {month!r}")
+    return ("winter", "spring", "summer", "fall")[month % 12 // 3]
 
 
 def add_calendar(hours: pd.DatetimeIndex, tz: str) -> pd.DataFrame:
@@ -496,7 +507,7 @@ def clear_sky_hourly(site: dict, hours: pd.DatetimeIndex, shift: pd.Timedelta = 
 
     Sampled in the middle of each 5-minute slice of the hour, then averaged.
     """
-    location = Location(site["latitude"], site["longitude"], tz="UTC", altitude=site["altitude_m"])
+    location = Location(site["latitude"], site["longitude"], tz="UTC", altitude=site["elevation_m"])
     offsets = pd.to_timedelta(np.arange(2.5, 60, 5), unit="min")       # 12 samples per hour
     starts = hours + shift
     times = starts.repeat(len(offsets)) + np.tile(offsets, len(starts))
@@ -687,9 +698,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--refresh", action="store_true", help="download every source again")
     args = parser.parse_args(argv)
 
-    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    config = load_config()
     site = config["site"]
-    tz, zone = site["timezone"], site["ercot_weather_zone"]
+    tz, zone = site["timezone"], config["ercot_weather_zone"]
     # The period is given in Houston time; every row is stored by its UTC start.
     # Midnight on 1 January and 23:00 on 31 December are never DST-ambiguous.
     first_hour = pd.Timestamp(config["period_local"]["start"], tz=tz).tz_convert("UTC")

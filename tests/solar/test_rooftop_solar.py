@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from roof_solar_model import RoofSolarModel, TIMEZONE
+from smart_grid.solar.rooftop_solar import RoofSolarModel, TIMEZONE
 
 
 def local_time(hour):

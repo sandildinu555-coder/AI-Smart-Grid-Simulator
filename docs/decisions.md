@@ -523,3 +523,33 @@ Neither is visible in the current layout. Fix them only if they show up.
 **Rejected:**
 - Wrapping the root `roof_solar_model.py` from inside the package. It breaks the 22 Nov rule that the engine never imports top-level files.
 - An explicit list of 20 panel sizes. It's harder to change when tiles change.
+
+## 2026-11-23 · Build night, step 1: Dream City is a Houston suburb; new layout
+
+**Decisions (Sandil chose build-first tonight; he learns from docs/walkthrough.md tomorrow):**
+- **One town: Dream City, Houston** (29.76° N, 95.37° W, America/Chicago).
+  - `config/city.yaml` holds the site and the layout, plus the live-weather settings that used to sit in `climate.yaml`.
+  - `config/dream_city.yaml` became `config/dataset.yaml` and only holds what building the dataset needs.
+  - `climate.yaml`, Berea's NOAA normals, is deleted.
+- **The app's weather comes from the engine.** `smart_grid.virtual_city_engine.engine.ReplayWeather` replays the real Houston hours of the dataset. Each hourly value sits mid-hour, and the engine draws straight lines between them. The Control Panel sliders override it; AUTO hands control back.
+- **`sky.py` is what remains of `weather.py`:** the sun, the clear sky, Kasten–Czeplak and a DISC split of measured sunlight. Real hours keep their measured sunlight: clear sky × the hour's clear-sky index.
+- **Houston numbers:**
+  - temperature slider −10…45 °C;
+  - the clock defaults to America/Chicago, starts 21 June 2024 05:30 and stays inside the data;
+  - wind direction by month is the most common NASA POWER WD10M direction in 2022–23;
+  - snow-to-liquid ratio 10.
+- **Layout via `git mv`:**
+  - `app.py`;
+  - `src/smart_grid/core` (site, clock, astronomy, sky, conditions, clouds, city, network);
+  - `src/smart_grid/solar/rooftop_solar.py`;
+  - `src/smart_grid/virtual_city_engine`;
+  - an empty `src/smart_grid/grid_brain`;
+  - `ui/camera.py`;
+  - `tests/` mirroring `src/`, `ui/` and `scripts/`.
+
+  `main.py`, `solar_model.py` and its test are deleted.
+- **Adjusted from the requested layout, for a good reason:** `core/` also holds `sky.py`, `conditions.py` and `clouds.py`. Both the engine and the app need that physics, so it can't live in the UI or in only one of them.
+- **Astronomy tests re-validated for Houston** against USNO's API (fetched tonight), not deleted. Sunrise and sunset tolerance went from 1.0 to 1.5 minutes: around 21–22 September our sunsets (NREL SPA via pvlib) are 0.8–1.3 minutes later than USNO's, and the other dates agree within 0.7 minutes. Near the horizon the two algorithms' refraction assumptions differ. Solar noon stays at 1 minute.
+- **`season_for` and `normalize_size_factors` were written by Claude** (Sandil chose build-first). Rewriting them is a drill in the walkthrough.
+
+**Why:** Houston's measured sunlight with Berea's sun angles would be physically wrong, and keeping two towns would double every config. The new folders put each kind of code in one place.

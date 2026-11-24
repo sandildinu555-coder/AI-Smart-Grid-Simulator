@@ -4,7 +4,7 @@
 
 ## Vision
 
-A SimCity-style app showing a simulated Kentucky town. An AI brain keeps supply and demand balanced, holds grid frequency at 60 Hz, detects anomalies and keeps the grid running without a blackout.
+A SimCity-style app of **Dream City**, a simulated suburb of Houston, Texas. An AI brain keeps supply and demand balanced, holds grid frequency at 60 Hz, detects anomalies and keeps the grid running without a blackout. The **Virtual City Engine** makes the town behave like a real one; the brain will be tested inside it.
 
 ## The city
 
@@ -27,7 +27,7 @@ A SimCity-style app showing a simulated Kentucky town. An AI brain keeps supply 
 
 ## Data
 
-Five years of realistic synthetic data: weather, four seasons, solar, household and data center demand. Split by time so every split covers all seasons.
+The Dream City dataset: three real years (2022-2024) of hourly Houston weather (NASA POWER) and electricity use (ERCOT Coast load profiles scaled to the town), described in data_for_city/README.md. Train on 2022-2023, test on 2024: split by time so every split covers all seasons, and nothing from 2024 is used in any training or fitting. A weather generator makes new realistic years on top.
 
 ## ML models
 
@@ -56,10 +56,9 @@ Concept and math first, then build together with every block explained, then an 
 
 ## Next steps
 
-1. Guided walkthrough of the existing code, one file at a time, starting with city\_app.py. Sandil explains each file back before moving on.
-2. Commit this CLAUDE.md, then add ROADMAP.md and config/city.yaml.
-3. Build the walking skeleton.
-4. Hand calculations: RoCoF, sun elevation, flywheel energy fraction, city sizing.
+1. Learn the Virtual City Engine build from docs/walkthrough.md, step by step, answering its questions and redoing its drills (season_for, normalize_size_factors, the training windows, MAE/RMSE, the baseline).
+2. Hand calculations: RoCoF, sun elevation, flywheel energy fraction, city sizing.
+3. Build the grid brain in src/smart_grid/grid_brain/ and test it inside the engine.
 
 ## Full brief for Claude Code
 
@@ -86,7 +85,7 @@ Why flywheel plus small battery instead of a big battery: big batteries are expe
 
 | Item | Value |
 | --- | --- |
-| Location | Kentucky, near Berea (latitude 37.6° N) |
+| Location | Houston, Texas (29.76° N, 95.37° W), US Central time |
 | Grid frequency | 60 Hz nominal |
 | Houses | 2,000, each with 6 kW rooftop solar; drawn as 20 tiles of 100 homes |
 | Nuclear | One small modular reactor (SMR), runs near full output 24/7, ramps slowly |
@@ -94,7 +93,7 @@ Why flywheel plus small battery instead of a big battery: big batteries are expe
 | Critical loads | Hospital, police |
 | Other loads | School, town hall, shopping mall |
 | Storage | Flywheel (seconds) and small battery (minutes) |
-| Data | Five simulated years, four seasons |
+| Data | Three real years, 2022-2024 (Dream City dataset), plus generated years |
 
 Load priority when shedding: Tier 1 never cut (hospital, police). Tier 2: homes, school, town hall. Tier 3: mall. Data center training jobs can be delayed but not cancelled; inference (live requests) cannot be delayed.
 
@@ -171,7 +170,7 @@ SoC_{t+1} = SoC_t + \frac{\eta_c P_{charge} \Delta t}{E_{cap}} - \frac{P_{discha
 ### Hand calculations Sandil does before coding
 
 1. RoCoF for a 10% supply loss with H = 5 s versus H = 2 s, in Hz/s.
-2. Sun elevation at solar noon over Berea on day 172 and day 355, and one house's clear-sky output.
+2. Sun elevation at solar noon over Houston (29.76° N) on day 172 and day 355, and one house's clear-sky output.
 3. Usable flywheel energy fraction when slowing from ω\_max to ω\_max/2.
 4. City sizing: SMR size, daily rooftop energy, solar farm and battery needed for data center growth.
 
@@ -179,21 +178,9 @@ SoC_{t+1} = SoC_t + \frac{\eta_c P_{charge} \Delta t}{E_{cap}} - \frac{P_{discha
 
 ### Current state of the repo
 
-The folder "Smart Grid Simulator" already exists, with git, a .venv and a .gitignore. It was started with AI help and Sandil does not yet fully understand it, so the first job is a guided walkthrough. Existing files:
-
-| File | Likely role |
-| --- | --- |
-| main.py | PyCharm's default sample script (print\_hi). Not part of the app; safe to delete |
-| city\_app.py | The real entry point (PyCharm run configuration "city\_app"). Pygame app: window, loop, drawing the city |
-| world\_map.py | Layout of tiles and buildings |
-| camera.py | Panning and zooming the view |
-| simulation\_clock.py | Sim time, where 1 real minute = 1 sim hour |
-| solar\_model.py | Sun position and solar irradiance |
-| roof\_solar\_model.py | Rooftop panel output per house |
-| test\_solar\_model.py, test\_roof\_solar\_model.py | Tests for the solar code |
-| requirements.txt, README.md | Dependencies and description |
-
-The roles above are guesses from file names; confirm them by reading the code. Keep what is solid, rewrite what is messy, and explain every change.
+The app runs Dream City end to end: `python app.py`. The full folder map and the
+commands are in README.md; how every part was built, in what order to read the
+files, and questions to test understanding are in docs/walkthrough.md.
 
 ### Architecture rules
 
@@ -203,26 +190,23 @@ The roles above are guesses from file names; confirm them by reading the code. K
 4. Every physics and ML module has tests.
 5. Generated data and trained model files are not committed to git.
 
-### Target folder layout
+### Folder layout
 
 ```
 Smart Grid Simulator/
-├── config/city.yaml
+├── app.py                      # entry point: python app.py
+├── config/                     # city.yaml (Houston site + layout), solar.yaml, dataset.yaml
+├── scripts/                    # build_dataset, validate_dataset, train_demand, train_weather
 ├── src/smart_grid/
-│   ├── clock.py
-│   ├── weather.py        # sun, clouds, temperature, rain, wind
-│   ├── loads.py          # houses, critical loads, data center
-│   ├── assets.py         # SMR, solar, battery, flywheel
-│   ├── grid.py           # balance + swing equation
-│   ├── engine.py         # one step() call advances the whole city
-│   ├── forecasting/      # baseline, gradient boosting, LSTM
-│   ├── anomaly/          # rules, Isolation Forest, LSTM autoencoder
-│   └── brain/            # rules first, optimizer later
-├── ui/                   # Pygame app: city, graphs, control panel
-├── tests/
-├── notebooks/
-├── docs/decisions.md
-├── ROADMAP.md
+│   ├── core/                   # site, clock, astronomy, sky, conditions, clouds, city, network
+│   ├── solar/                  # rooftop_solar.py
+│   ├── virtual_city_engine/    # house_tiles, demand_model, weather_generator, engine
+│   └── grid_brain/             # the brain (built later)
+├── ui/                         # Pygame: camera and every drawing file
+├── tests/                      # mirrors src/, ui/ and scripts/
+├── data_for_city/              # data card + figures (raw/, processed/ are git-ignored)
+├── models/                     # trained models (git-ignored)
+├── docs/                       # decisions.md, learning_log.md, walkthrough.md
 └── CLAUDE.md
 ```
 

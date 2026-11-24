@@ -18,8 +18,8 @@ models use, built from pvlib's implementations:
      can pass. That is "clipping".
 
 The panels, inverters and the town's mix of roofs are in config/solar.yaml,
-each with its source. The sky (sun position, clouds, temperature) comes from
-the engine: smart_grid.weather.
+each with its source. The sky (sun position, sunlight) comes from
+smart_grid.core.sky; the Virtual City Engine feeds in the measured weather.
 
 Engine-side physics: never imports Pygame.
 """
@@ -34,11 +34,11 @@ import pandas as pd
 import yaml
 from pvlib import iam, inverter, irradiance, pvsystem, temperature
 
-from smart_grid.site import CONFIG_DIR, load_site
-from smart_grid.weather import WeatherModel
+from smart_grid.core.site import CONFIG_DIR, load_site
+from smart_grid.core.sky import SkyModel
 
 SOLAR_CONFIG = CONFIG_DIR / "solar.yaml"
-TIMEZONE = "America/New_York"          # kept for older code and tests
+TIMEZONE = "America/Chicago"           # Dream City (Houston); kept for older code and tests
 
 DEFAULT_PANEL = "rec_alpha_pure_r_430"
 
@@ -299,8 +299,8 @@ def roof_power(roofs, weather, settings, air_temperature_c=None, wind_speed_m_s=
 
 @lru_cache(maxsize=1)
 def default_weather():
-    """Berea's weather model, built once (reading the haze climatology takes ~30 ms)."""
-    return WeatherModel(load_site())
+    """The town's sky model (config/city.yaml site), built once: the haze climatology takes ~30 ms."""
+    return SkyModel(load_site())
 
 
 @lru_cache(maxsize=1)
@@ -311,7 +311,7 @@ def default_catalog():
 class RoofSolarModel:
     """One home's rooftop solar system.
 
-    Example: RoofSolarModel(30, 180).calculate(pd.Timestamp("2026-06-21 13:00", tz=TIMEZONE))
+    Example: RoofSolarModel(30, 180).calculate(pd.Timestamp("2024-06-21 13:00", tz=TIMEZONE))
     """
 
     def __init__(self, roof_tilt_deg=30.0, roof_azimuth_deg=180.0, panel=DEFAULT_PANEL,
@@ -368,7 +368,9 @@ class RoofSolarModel:
         if wind_speed_m_s is not None and (not math.isfinite(wind_speed_m_s) or wind_speed_m_s < 0):
             raise ValueError("Wind speed must be finite and nonnegative.")
 
-        now = self.weather.now(timestamp.to_pydatetime().astimezone(timezone.utc), cloud_cover_percent)
+        now = self.weather.now(timestamp.to_pydatetime().astimezone(timezone.utc), cloud_cover_percent,
+                               **({} if air_temperature_c is None else {"air_temperature_c": air_temperature_c}),
+                               **({} if wind_speed_m_s is None else {"wind_speed_m_s": wind_speed_m_s}))
         result = roof_power(self.roofs, now, self.catalog.settings, air_temperature_c, wind_speed_m_s)
 
         return {
@@ -539,7 +541,7 @@ class RooftopSolarFleet:
 
 
 # ======================================================================
-# Demo: python roof_solar_model.py
+# Demo: python -m smart_grid.solar.rooftop_solar
 # ======================================================================
 
 def main():
@@ -549,8 +551,8 @@ def main():
     print(f"One home: {first.panel_count} x {first.panel.label} "
           f"({first.dc_capacity_kw:.2f} kW DC), {first.inverter.name}")
 
-    for day in ("2026-06-21", "2026-12-21"):
-        print(f"\n{day}  AC power per house (kW), clear sky, typical temperature")
+    for day in ("2024-06-21", "2024-12-21"):
+        print(f"\n{day}  AC power per house (kW), clear sky, 25 C air")
         print("Time  | East  | South | West  | air C")
         energy = dict.fromkeys(roofs, 0.0)
         for minute in range(0, 24 * 60, 15):

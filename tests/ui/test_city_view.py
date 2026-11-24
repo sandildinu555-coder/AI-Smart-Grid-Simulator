@@ -2,7 +2,7 @@
 
 import pytest
 
-from smart_grid.city import load_city
+from smart_grid.core.city import load_city
 from ui.city_view import CityView
 
 
@@ -41,7 +41,7 @@ def test_city_draws_by_day_and_by_night(view):
     import os
     os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     import pygame
-    from camera import Camera
+    from ui.camera import Camera
     from ui.lighting import Lighting
 
     pygame.init()

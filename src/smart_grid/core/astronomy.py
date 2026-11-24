@@ -1,7 +1,7 @@
 """The Sun and the Moon in the town's sky, at any moment.
 
 SUN: NREL's Solar Position Algorithm (SPA), through pvlib. It is accurate to
-about 0.0003 degrees; Berea's sunrise and sunset come out within 30 seconds
+about 0.0003 degrees; Houston's sunrise and sunset come out within 30 seconds
 of the US Naval Observatory's published times (see tests/test_astronomy.py).
 
 MOON: the low-precision formulas of the Astronomical Almanac (accurate to

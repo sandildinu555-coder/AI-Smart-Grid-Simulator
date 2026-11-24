@@ -6,7 +6,7 @@ the way round the horizon:
     N ---- E ---- S ---- W ---- N      (left to right)
 
 so you can watch the Sun rise in the east, cross the south (it is always in
-the southern half of the sky at Berea's latitude) and set in the west.
+the southern half of the sky at Houston's latitude) and set in the west.
 Below the strip: sunrise / solar noon / sunset, sun height and direction,
 the Moon's phase, and the weather.
 """
@@ -15,7 +15,7 @@ import math
 
 import pygame
 
-from smart_grid.astronomy import compass_point, sky_phase
+from smart_grid.core.astronomy import compass_point, sky_phase
 
 PANEL_SIZE = (318, 208)
 BACKGROUND = (14, 18, 40, 215)

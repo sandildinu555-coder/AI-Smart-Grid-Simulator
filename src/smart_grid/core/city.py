@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from smart_grid.network import PowerNetwork
+from smart_grid.core.network import PowerNetwork
 
 
 # ======================================================================
@@ -266,7 +266,7 @@ class City:
 # Loading city.yaml
 # ======================================================================
 
-DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config" / "city.yaml"
+DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "config" / "city.yaml"
 
 
 def load_city(path=DEFAULT_CONFIG):

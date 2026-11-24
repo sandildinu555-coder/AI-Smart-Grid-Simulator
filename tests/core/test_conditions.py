@@ -1,4 +1,4 @@
-"""Live weather: slider units, rain/snow, clouds, snow on panels, dirt."""
+"""Live weather: the engine's base weather, slider overrides, rain/snow, clouds, panels."""
 
 import math
 from datetime import datetime, timedelta
@@ -6,8 +6,9 @@ from datetime import datetime, timedelta
 import numpy as np
 import pytest
 
-from smart_grid.clouds import CloudField, _hash01, value_noise
-from smart_grid.conditions import (
+from smart_grid.core.clouds import CloudField, _hash01, value_noise
+from smart_grid.core.conditions import (
+    BaseWeather,
     LiveWeather,
     beaufort,
     cloud_name,
@@ -17,15 +18,29 @@ from smart_grid.conditions import (
     temperature_c,
     wind_m_s,
 )
-from smart_grid.site import load_site
-from smart_grid.weather import WeatherModel
+from smart_grid.core.site import load_site
+from smart_grid.core.sky import SkyModel
 
 SITE = load_site()
 
 
 @pytest.fixture(scope="module")
 def weather():
-    return WeatherModel(SITE)
+    return SkyModel(SITE)
+
+
+class FixedWeather:
+    """A stand-in for the engine: the same base weather at every moment."""
+
+    def __init__(self, **values):
+        self.weather = BaseWeather(**values)
+
+    def at(self, when_utc):
+        return self.weather
+
+
+def temperature_slider(celsius):
+    return slider_for("temperature", celsius)
 
 
 def local(text):
@@ -47,7 +62,7 @@ def run(live, start, hours, step_minutes=10):
 def test_slider_ranges():
     assert rain_mm_h(0) == 0 and rain_mm_h(100) == 50          # violent rain at the top
     assert wind_m_s(100) == pytest.approx(35.0)                  # hurricane force
-    assert temperature_c(0) == -20 and temperature_c(100) == 40
+    assert temperature_c(0) == -10 and temperature_c(100) == 45       # Houston's range
 
 
 @pytest.mark.parametrize("name, value", [("cloud", 40), ("rain", 7.6), ("wind", 12.0), ("temperature", 27.5)])
@@ -88,7 +103,7 @@ def test_rain_brings_clouds(weather):
 @pytest.mark.parametrize("air, share", [(-3.0, 1.0), (1.0, 0.5), (4.0, 0.0)])
 def test_rain_turns_to_snow_below_freezing(weather, air, share):
     live = LiveWeather(weather)
-    live.controls.set("temperature", (air + 20) / 0.6)
+    live.controls.set("temperature", temperature_slider(air))
     live.controls.set("rain", 30)
     c = live.step(local("2026-01-15 09:00"))
     assert c.snow_share == pytest.approx(share)
@@ -96,23 +111,23 @@ def test_rain_turns_to_snow_below_freezing(weather, air, share):
 
 def test_snow_piles_up_and_melts(weather):
     live = LiveWeather(weather)
-    live.controls.set("temperature", (-5 + 20) / 0.6)
+    live.controls.set("temperature", temperature_slider(-5))
     live.controls.set("rain", 20)                  # 2 mm/h of water
     c = run(live, local("2026-01-15 06:00"), hours=3)
-    # 3 h x 2 mm/h x 11 (snow-to-liquid ratio) = 66 mm = 6.6 cm
-    assert c.ground_snow_cm == pytest.approx(6.6, abs=0.1)
+    # 3 h x 2 mm/h x 10 (snow-to-liquid ratio) = 60 mm = 6.0 cm
+    assert c.ground_snow_cm == pytest.approx(6.0, abs=0.1)
     assert c.ground_snow_cover == 1.0 and c.albedo == pytest.approx(0.65)
 
     live.controls.set("rain", 0)
-    live.controls.set("temperature", (5 + 20) / 0.6)   # +5 C
+    live.controls.set("temperature", temperature_slider(5))   # +5 C
     later = run(live, local("2026-01-15 09:10"), hours=2)
-    # 3 mm per C per day x 5 C x 2 h / 24 h = 1.25 mm of water = 1.4 cm of snow
-    assert later.ground_snow_cm == pytest.approx(6.6 - 1.25 * 1.1, abs=0.15)
+    # 3 mm per C per day x 5 C x 2 h / 24 h = 1.25 mm of water = 1.25 cm of snow
+    assert later.ground_snow_cm == pytest.approx(6.0 - 1.25 * 1.0, abs=0.15)
 
 
 def test_heavy_snow_buries_panels_and_sun_slides_it_off(weather):
     live = LiveWeather(weather)
-    live.controls.set("temperature", (-2 + 20) / 0.6)
+    live.controls.set("temperature", temperature_slider(-2))
     live.controls.set("rain", 40)                  # 8 mm/h of water = 8.8 cm/h of snow
     stormy = run(live, local("2026-01-15 06:00"), hours=2)
     assert stormy.panel_snow == 1.0
@@ -120,7 +135,7 @@ def test_heavy_snow_buries_panels_and_sun_slides_it_off(weather):
     # Straight after the storm (08:00): clear and +1 C, so the snow can slide.
     live.controls.set("rain", 0)
     live.controls.set("cloud", 0)
-    live.controls.set("temperature", (1 + 20) / 0.6)
+    live.controls.set("temperature", temperature_slider(1))
     sunny = run(live, local("2026-01-15 08:05"), hours=55 / 60, step_minutes=5)
     # NREL: 0.197 x sin(26.6 deg) = 8.8 % of the panel per hour slides off.
     assert sunny.panel_snow == pytest.approx(1 - 0.197 * math.sin(math.radians(26.6)), abs=0.01)
@@ -135,18 +150,41 @@ def test_a_wet_day_washes_the_panels(weather):
     assert c.wetness == 1.0
 
 
-def test_clouds_shrink_the_daily_temperature_swing(weather):
-    def afternoon(cover):
-        live = LiveWeather(weather)
-        live.controls.set("cloud", cover)
-        return live.step(local("2026-06-21 15:20")).air_temperature_c
+# ---------------------------------------------------------------
+# AUTO follows the engine; a slider overrides it
+# ---------------------------------------------------------------
 
-    assert afternoon(0) > afternoon(100) + 2.0     # sunny afternoons are warmer
+def test_auto_follows_the_engines_weather(weather):
+    base = FixedWeather(temp_c=31.0, humidity_pct=70.0, precip_mm_h=1.5, cloud_fraction=0.6,
+                        wind_m_s=5.0, clear_sky_index=0.5)
+    c = LiveWeather(weather, base=base).step(local("2026-06-21 13:00"))
+    assert c.air_temperature_c == 31.0 and c.humidity_pct == 70.0 and c.wind_speed_m_s == 5.0
+    assert c.precip_mm_h == 1.5
+    assert c.cloud_fraction == pytest.approx(0.6)      # a real rainy hour keeps its own clouds
+
+
+def test_a_slider_overrides_the_engines_weather(weather):
+    base = FixedWeather(temp_c=31.0, humidity_pct=70.0, precip_mm_h=0.0, cloud_fraction=0.1,
+                        wind_m_s=5.0, clear_sky_index=0.9)
+    live = LiveWeather(weather, base=base)
+    live.controls.set("temperature", temperature_slider(40.0))
+    live.controls.set("rain", 20)                      # 2 mm/h by hand: needs clouds
+    c = live.step(local("2026-06-21 13:00"))
+    assert c.air_temperature_c == pytest.approx(40.0)
+    assert c.cloud_fraction >= 0.8
+
+
+def test_real_hours_keep_their_measured_sunlight(weather):
+    # No cloud or rain slider: the town average is clear sky x the hour's clear-sky index.
+    base = FixedWeather(temp_c=30.0, humidity_pct=60.0, precip_mm_h=0.0, cloud_fraction=0.3,
+                        wind_m_s=3.0, clear_sky_index=0.5)
+    c = LiveWeather(weather, base=base).step(local("2026-06-21 13:00"))
+    assert c.ghi == pytest.approx(0.5 * c.ghi_clear, rel=0.02)
 
 
 def test_time_jump_forgets_built_up_snow(weather):
     live = LiveWeather(weather)
-    live.controls.set("temperature", 10)           # -14 C
+    live.controls.set("temperature", temperature_slider(-14))
     live.controls.set("rain", 40)
     snowy = run(live, local("2026-01-15 06:00"), hours=2)
     assert snowy.ground_snow_cm > 10
@@ -183,9 +221,9 @@ def test_clouds_drift_downwind(weather):
     live.controls.set("cloud", 50)
     live.step(local("2026-06-21 12:00"))
     c = live.step(local("2026-06-21 12:10"))
-    # June wind blows from the south-west, so clouds move north-east:
-    # east = +col, north = -row.
-    assert c.cloud_offset[0] > 0 and c.cloud_offset[1] < 0
+    # In June Houston's wind blows from the south (config/city.yaml, NASA POWER),
+    # so the clouds move north: north = -row, and no east-west drift.
+    assert c.cloud_offset[1] < 0 and abs(c.cloud_offset[0]) < 1e-9
 
 
 def test_broken_cloud_sunlight_averages_to_kasten_czeplak(weather):

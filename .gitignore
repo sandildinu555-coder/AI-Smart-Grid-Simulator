@@ -10,7 +10,11 @@ __pycache__/
 !.env.example
 
 # Data (CLAUDE.md rule 5): downloads and generated datasets are rebuilt by
-# scripts/build_dream_city.py, so they are never committed.
+# scripts/build_dataset.py, so they are never committed.
 # data_for_city/README.md and data_for_city/figures/ ARE committed.
 data_for_city/raw/
 data_for_city/processed/
+
+# Trained models (CLAUDE.md rule 5): rebuilt by scripts/train_demand.py and
+# scripts/train_weather.py, never committed.
+models/

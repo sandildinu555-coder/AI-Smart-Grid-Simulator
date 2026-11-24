@@ -1,8 +1,8 @@
 """Validate the Dream City dataset against real-world benchmarks.
 
-Run from the project folder, after scripts/build_dream_city.py:
+Run from the project folder, after scripts/build_dataset.py:
 
-    python scripts/validate_dream_city.py
+    python scripts/validate_dataset.py
 
 Six checks, each printing our value, the benchmark, pass/fail and why:
   1. kWh per house per year vs EIA's Texas average (and how much of the gap
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import zipfile
 from pathlib import Path
 
@@ -33,7 +34,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_CSV = ROOT / "data_for_city" / "processed" / "dream_city_hourly_2022_2024.csv"
 BENCH_DIR = ROOT / "data_for_city" / "raw" / "benchmarks"
 FIGURES_DIR = ROOT / "data_for_city" / "figures"
-CONFIG = yaml.safe_load((ROOT / "config" / "dream_city.yaml").read_text(encoding="utf-8"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # so build_dataset can be imported
+from build_dataset import load_config  # noqa: E402
+
+CONFIG = load_config()          # config/dataset.yaml + the site from config/city.yaml
 TZ = CONFIG["site"]["timezone"]
 YEARS = [2022, 2023, 2024]
 USER_AGENT = "dream-city-dataset-builder/1.0 (python-requests)"
@@ -127,7 +131,7 @@ def full_local_years(table: pd.DataFrame) -> pd.DataFrame:
 
 
 def train_only(table: pd.DataFrame) -> pd.DataFrame:
-    """The training dates from config/dream_city.yaml. Anything this script FITS
+    """The training dates from config/dataset.yaml. Anything this script FITS
     (the degree-day model behind the houses' level) may only look at these."""
     return table[table["date"].between(*CONFIG["split"]["train"])]
 
@@ -169,7 +173,7 @@ def check_1_houses(table: pd.DataFrame) -> None:
     in_houston = 365.25 * base + per_cdd * iah["cdd"] + per_hdd * iah["hdd"]
     ac_share = per_cdd * iah["cdd"] / in_houston
 
-    # The houses' yearly level is SET from EIA x a weather factor (config/dream_city.yaml),
+    # The houses' yearly level is SET from EIA x a weather factor (config/dataset.yaml),
     # so matching it proves only the arithmetic. The real test: recompute the weather
     # factor from the data now, and confirm the configured target still agrees.
     weather_factor = in_houston / in_dallas       # a ratio, so the houses' scale cancels out
@@ -246,10 +250,10 @@ def check_3_daily_shape(table: pd.DataFrame, coast: pd.Series) -> dict:
 
 def check_4_facilities(table: pd.DataFrame) -> None:
     # Rebuild each facility's kW from config: the CSV only stores their sum.
-    from build_dream_city import load_ercot_profiles, scale_facilities   # same folder
+    from build_dataset import load_ercot_profiles, scale_facilities   # same folder
     hours = table.index
     profiles = sorted({f["ercot_profile"] for f in CONFIG["facilities"]})
-    profiles_kw, _, _ = load_ercot_profiles(CONFIG["site"]["ercot_weather_zone"], profiles, hours, TZ, False)
+    profiles_kw, _, _ = load_ercot_profiles(CONFIG["ercot_weather_zone"], profiles, hours, TZ, False)
     fit = pd.Series(table["date"].between(*CONFIG["split"]["train"]).to_numpy(), index=hours)
     facilities = scale_facilities(profiles_kw, CONFIG["facilities"], fit)   # same fit as the build
     local = hours.tz_convert(TZ)

@@ -1,11 +1,11 @@
-"""Offline tests for scripts/build_dream_city.py. Nothing here downloads anything:
+"""Offline tests for scripts/build_dataset.py. Nothing here downloads anything:
 each test builds a tiny input by hand, so a failure points at one rule."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from scripts.build_dream_city import (
+from scripts.build_dataset import (
     INTERVALS, WEATHER_COLUMNS, count_gaps, ercot_rows_to_utc, fill_short_gaps,
     fill_weather_gaps, missing_runs, parse_nasa, scale_facilities, scale_houses, to_hourly_kw,
 )

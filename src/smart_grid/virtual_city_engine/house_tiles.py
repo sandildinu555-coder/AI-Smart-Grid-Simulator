@@ -49,10 +49,17 @@ def normalize_size_factors(raw: np.ndarray, homes: np.ndarray) -> np.ndarray:
     Raises ValueError if any factor or home count is not positive, or if the
     two arrays have different lengths.
 
-    Sandil writes this one. Its tests are in tests/virtual_city_engine/test_house_tiles.py.
+    Written by Claude on build night; rewriting it is a drill in docs/walkthrough.md.
+    Its tests are in tests/virtual_city_engine/test_house_tiles.py.
     """
-    raise NotImplementedError("Sandil: write normalize_size_factors, then run "
-                              " pytest tests/virtual_city_engine/test_house_tiles.py")
+    raw = np.asarray(raw, dtype=float)
+    homes = np.asarray(homes, dtype=float)
+    if raw.shape != homes.shape:                 # check first: numpy would silently broadcast a length-1 array
+        raise ValueError(f"{raw.size} size factors for {homes.size} tiles")
+    if (raw <= 0).any() or (homes <= 0).any():
+        raise ValueError("every size factor and home count must be positive")
+    units = homes * raw                          # "house units": homes x how big they are
+    return units / units.sum()                   # each tile's share; the shares add up to 1
 
 
 def town_houses_kw(houses_kw: pd.Series, dataset_houses: int, town_homes: int) -> pd.Series:

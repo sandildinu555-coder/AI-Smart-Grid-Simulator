@@ -5,16 +5,16 @@ SCENARIO  the clock pauses; pick a date and time (or a preset) and set the
           sliders, then study that moment.
 
 Four sliders run 0..100 (the CLAUDE.md spec) and show real units. Each can be
-AUTO (follow Berea's typical weather) or set by hand; dragging a slider sets
-it, the AUTO button hands it back.
+AUTO (follow the engine's weather: the real Houston hour being replayed) or
+set by hand; dragging a slider sets it, the AUTO button hands it back.
 """
 
 from datetime import datetime, timedelta
 
 import pygame
 
-from smart_grid.astronomy import compass_point, sky_phase
-from smart_grid.conditions import (
+from smart_grid.core.astronomy import compass_point, sky_phase
+from smart_grid.core.conditions import (
     SLIDERS,
     beaufort,
     cloud_name,
@@ -38,23 +38,19 @@ SLIDER_TITLES = {
     "cloud": ("CLOUD COVER", "0 %", "100 %"),
     "rain": ("RAIN / SNOW", "0", "50 mm/h"),
     "wind": ("WIND", "0", "35 m/s"),
-    "temperature": ("TEMPERATURE", "-20 °C", "40 °C"),
+    "temperature": ("TEMPERATURE", "-10 °C", "45 °C"),
 }
 
-# Realistic moments in Berea. Weather values in real units (None = AUTO).
+# Real moments in Houston's 2022-2024 data (local time). Every slider goes back
+# to AUTO, so you see the hour exactly as it happened.
+AUTO_ALL = {"cloud": None, "rain": None, "wind": None, "temperature": None}
 PRESETS = [
-    ("Clear summer noon", "2026-06-21 13:39",
-     {"cloud": 0, "rain": 0, "wind": None, "temperature": None}, None),
-    ("Passing clouds", "2026-05-15 12:00",
-     {"cloud": 45, "rain": 0, "wind": 8.0, "temperature": None}, None),
-    ("Thunderstorm", "2026-07-16 16:30",
-     {"cloud": None, "rain": 25.0, "wind": 12.0, "temperature": 24.0}, None),
-    ("Heat wave", "2026-07-21 15:30",
-     {"cloud": 0, "rain": 0, "wind": 2.0, "temperature": 38.0}, None),
-    ("Snowstorm", "2026-01-20 07:00",
-     {"cloud": None, "rain": 4.0, "wind": 9.0, "temperature": -4.0}, None),
-    ("Morning after snow", "2026-01-21 09:30",
-     {"cloud": 0, "rain": 0, "wind": 3.0, "temperature": -3.0}, {"snow_cm": 22, "panel_snow": 1.0}),
+    ("Clear summer noon", "2024-06-08 13:00", AUTO_ALL, None),      # 4 % cloud, 1,002 W/m2
+    ("Passing clouds", "2024-04-10 14:00", AUTO_ALL, None),         # 60 % cloud
+    ("Hurricane Beryl", "2024-07-08 08:00", AUTO_ALL, None),        # landfall morning
+    ("Record heat", "2023-08-27 15:00", AUTO_ALL, None),            # 44.6 C in the grid cell
+    ("Winter Storm Elliott", "2022-12-23 07:00", AUTO_ALL, None),   # -8.8 C two hours earlier
+    ("January 2024 freeze", "2024-01-16 07:00", AUTO_ALL, None),
 ]
 
 

@@ -1,11 +1,11 @@
-"""Sandil's drill: write season_for() in scripts/build_dream_city.py until these pass.
+"""Sandil's drill: write season_for() in scripts/build_dataset.py until these pass.
 
     pytest tests/test_season_for.py
 """
 
 import pytest
 
-from scripts.build_dream_city import season_for
+from scripts.build_dataset import season_for
 
 
 @pytest.mark.parametrize("month, season", [

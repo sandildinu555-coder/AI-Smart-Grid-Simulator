@@ -110,7 +110,7 @@ class Lighting:
         self.local_hour = local_hour
         self.cloud = clamp(cloud_fraction)
 
-        # Weather on the ground (from smart_grid.conditions): how white the
+        # Weather on the ground (from smart_grid.core.conditions): how white the
         # ground and roofs are, how much snow sits on the panels, how wet the
         # roads are, and how stormy the sky looks (0..1 each).
         self.snow_cover = clamp(snow_cover)

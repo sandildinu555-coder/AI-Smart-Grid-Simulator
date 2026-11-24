@@ -7,7 +7,7 @@ import sys
 import pytest
 import yaml
 
-from smart_grid.city import (
+from smart_grid.core.city import (
     BUILDING_TYPES,
     DEFAULT_CONFIG,
     Building,
@@ -149,7 +149,7 @@ def test_duplicate_ids_are_rejected(config):
 def test_engine_does_not_import_pygame():
     # Fresh interpreter, so nothing else in the test run can import pygame first.
     code = (
-        "import sys, smart_grid.city, smart_grid.network; "
+        "import sys, smart_grid.core.city, smart_grid.core.network; "
         "sys.exit(1 if 'pygame' in sys.modules else 0)"
     )
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0

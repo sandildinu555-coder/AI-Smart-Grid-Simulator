@@ -165,7 +165,7 @@ losses_percent:
 # and pvlib.soiling.kimber): a day with more than 6 mm of rain washes them
 # clean; the wet ground then keeps them clean for 14 days; after that dirt
 # builds up by 0.15 % per day. We cap it at the PVWatts typical 2 % above,
-# because Kentucky rains often (the 0.3 Kimber cap is for dry California).
+# because Houston rains often, about 1,300 mm a year (the 0.3 Kimber cap is for dry California).
 soiling_model:
   cleaning_rain_mm: 6.0
   grace_days: 14
@@ -184,7 +184,8 @@ snow_model:
 
 # Field degradation of panels, per year. NREL module studies (Jordan et al.)
 # report medians of 0.5-0.6 %/yr; the 2022 NREL PV Fleet study found
-# 0.48 %/yr in cooler climates. 0.5 %/yr for a temperate Kentucky town.
+# 0.48 %/yr in cooler climates. We keep 0.5 %/yr; hot, humid Houston may age
+# panels somewhat faster (the fleet studies find higher rates in hot climates).
 degradation_per_year: 0.005
 
 # Cell temperature (SAM NOCT model, NREL):

@@ -1,25 +1,62 @@
-# The city is data, not code. Layout follows docs/reference_city.png, plus a data center.
+# Dream City: a suburb of Houston, Texas. The city is data, not code.
+# Layout follows docs/reference_city.png, plus a data center.
 #
 # Coordinates are tiles: [col, row]. On screen (isometric view):
 #   +1 col goes down-right, +1 row goes down-left, tile [0, 0] is the top corner.
 #
 # power_kw: + pushes power INTO the grid, - draws power FROM it.
-# All power numbers are FAKE placeholders until the real models exist.
+# The power_kw numbers below are placeholders. While the app runs, the Virtual
+# City Engine supplies live values for the houses and the five facilities from
+# the Dream City dataset (config/dataset.yaml). The nuclear plant and the data
+# center keep their placeholder sizes until the grid brain's phase.
 
-# Where the town is. Berea, Kentucky (city centre). Elevation from the NOAA
-# "Berea College" weather station (USC00150619). US Eastern time, with
-# daylight saving, so clocks show EDT in summer and EST in winter.
+# Where the town is: Houston, Texas (the NASA POWER grid point the dataset uses).
+# US Central time, with daylight saving: CDT in summer, CST in winter.
 site:
-  name: Berea, Kentucky
-  latitude: 37.5687        # degrees north
-  longitude: -84.2963      # degrees east (west is negative)
-  elevation_m: 326
-  timezone: America/New_York
+  name: Dream City (Houston suburb)
+  latitude: 29.76          # degrees north
+  longitude: -95.37        # degrees east (west is negative)
+  elevation_m: 15
+  timezone: America/Chicago
 
-# Where the simulation clock starts (local time). Summer solstice, just
-# before dawn: civil twilight begins 05:45 and the sun rises 06:16 EDT.
+# Where the simulation clock starts (local time). Summer solstice 2024, the
+# dataset's test year, just before dawn: the sun rises at 06:22 CDT.
 simulation:
-  start: "2026-06-21 05:30"
+  start: "2024-06-21 05:30"
+
+# How the live weather behaves between the hourly values the engine supplies,
+# and when a Control Panel slider overrides one of them.
+weather:
+  # Direction the wind blows FROM, by month (Jan..Dec): the most common
+  # 8-point direction in NASA POWER hourly WD10M at this grid point, 2022-2023.
+  # Northerlies follow winter cold fronts; the rest of the year it comes off the Gulf.
+  wind_from_by_month: [N, N, S, SE, SE, S, S, S, SE, SE, N, N]
+
+  # Rain or snow? Jennings et al. (2018), Nature Communications 9:1148:
+  # across 17.8 million observations, rain and snow are equally likely at
+  # 1.0 C. We blend linearly: all snow at or below 0 C, all rain from 2 C.
+  all_snow_below_c: 0.0
+  all_rain_above_c: 2.0
+
+  # Centimetres of new snow per centimetre of water. Baxter et al. (2005),
+  # Weather and Forecasting 20:729, map this across the US: warm southern
+  # snow is the wettest. Houston snow is rare and wet: 10.
+  snow_to_liquid_ratio: 10
+
+  # Snowmelt per degree above 0 C per day (mm of water). USACE EM 1110-2-1406:
+  # 1.8-3.7 mm without rain; literature 2-6 mm. Mid value.
+  snowmelt_mm_per_c_day: 3.0
+
+  # A rain slider implies clouds (assumption): light showers can have sunny
+  # breaks (at least 80 % cloud), but steady moderate rain or snow (2.5 mm/h
+  # and up, AMS "moderate") falls from a fully overcast layer.
+  min_cloud_when_raining: 0.8
+  overcast_from_mm_h: 2.5
+
+  # Broken clouds and their shadows (assumptions, to look and behave right):
+  cloud_feature_tiles: 9      # typical cloud ~0.9 km across (1 tile ~ 100 m)
+  cloud_speed_factor: 1.5     # clouds move ~1.5x faster than the surface wind
+  tile_size_m: 100            # one map tile is about 100 m
 
 # 30 x 30 tiles: the city sits in the middle with 3 tiles of open land on every side.
 # Compass: +col points EAST, +row points SOUTH, so north is up-right on screen

@@ -1,17 +1,12 @@
-# Dream City: a 2,000-house suburb of Houston, Texas.
+# The Dream City dataset: hourly weather and electricity use for 2,000 houses
+# and five facilities in Houston, Texas, 2022-2024.
 #
-# Read by scripts/build_dream_city.py to build
+# Read by scripts/build_dataset.py, which writes
 # data_for_city/processed/dream_city_hourly_2022_2024.csv (see data_for_city/README.md).
-# This is a separate dataset from the Berea town in config/city.yaml;
-# the Pygame app never reads this file.
+# The town's location and time zone live in config/city.yaml (site:); this file
+# holds only what is specific to building the dataset.
 
-site:
-  name: Dream City (Houston suburb)
-  latitude: 29.76            # NASA POWER grid point (downtown Houston)
-  longitude: -95.37
-  altitude_m: 15             # only used for the clear-sky check (air pressure)
-  timezone: America/Chicago  # Central time, with daylight saving
-  ercot_weather_zone: COAST  # Houston ZIPs map to COAST (ERCOT Appendix D)
+ercot_weather_zone: COAST    # Houston ZIPs map to COAST (ERCOT Appendix D)
 
 # One row per hour, from the first to the last hour of these Houston-time
 # (Central) calendar years. The build turns them into UTC hours; each row's

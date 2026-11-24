@@ -1,31 +1,29 @@
 """Live weather: the Control Panel sliders and how the town's weather evolves.
 
-The four sliders run 0..100 (the CLAUDE.md spec) and map to real units:
+The base weather comes from the Virtual City Engine (real Houston hours from
+the Dream City dataset, or the weather generator). Each of the four sliders
+is either AUTO (follow that base weather) or set by hand. They run 0..100 (the
+CLAUDE.md spec) and map to real units:
 
     cloud        0..100 %      cloud cover (share of the sky)
     rain         0..50 mm/h    squared scale, so the light-rain end is easy to set
                                (AMS: light < 2.5, moderate 2.6-7.6, heavy > 7.6 mm/h;
                                violent > 50 mm/h)
     wind         0..35 m/s     the whole Beaufort scale (hurricane force from 32.7)
-    temperature  -20..+40 C    Kentucky's realistic range
+    temperature  -10..+45 C    Houston's realistic range (2022-2024: -8.8 to 44.6 C)
 
-Each slider is either AUTO (follow Berea's typical weather) or set by hand.
-AUTO cloud and rain mean "clear and dry" until the random weather generator
-arrives in Phase 2.
+What the town feels, each step (see config/city.yaml `weather:` and
+config/solar.yaml for every number's source):
 
-What the town feels, each step (see config/climate.yaml and solar.yaml for
-every number's source):
-
-    - Rain needs clouds: any rain means at least 80 % cloud, and steady
-      moderate rain or snow (2.5 mm/h and up) means fully overcast.
+    - A rain slider needs clouds: any rain means at least 80 % cloud, and
+      steady moderate rain or snow (2.5 mm/h and up) means fully overcast.
     - Below 2 C rain starts turning to snow, all snow at 0 C (50/50 at 1 C).
-    - Snow piles up on the ground (11 cm of snow per cm of water) and melts
+    - Snow piles up on the ground (10 cm of snow per cm of water) and melts
       by 3 mm of water per degree above freezing per day.
     - Heavy snowfall buries the panels; the snow slides off in sunshine
       (NREL model).
     - A wet day (> 6 mm of rain) washes the panels clean; dirt then builds up
       again after two weeks (Kimber model).
-    - Clouds shrink the day's temperature swing (when temperature is AUTO).
     - Broken clouds drift with the wind; their shadows block the sun's beam.
 
 Engine side: never imports Pygame.
@@ -37,9 +35,9 @@ from datetime import datetime, timedelta
 
 import yaml
 
-from smart_grid.astronomy import SunEvents, SunPosition
-from smart_grid.clouds import CloudField
-from smart_grid.site import CONFIG_DIR
+from smart_grid.core.astronomy import SunEvents, SunPosition
+from smart_grid.core.clouds import CloudField
+from smart_grid.core.site import CITY_CONFIG, CONFIG_DIR
 
 SLIDERS = ("cloud", "rain", "wind", "temperature")
 
@@ -64,8 +62,12 @@ def wind_m_s(slider):
     return 0.35 * clamp(slider, 0.0, 100.0)
 
 
+TEMPERATURE_RANGE_C = (-10.0, 45.0)
+
+
 def temperature_c(slider):
-    return -20.0 + 0.6 * clamp(slider, 0.0, 100.0)
+    low, high = TEMPERATURE_RANGE_C
+    return low + (high - low) * clamp(slider, 0.0, 100.0) / 100.0
 
 
 def slider_for(name, value):
@@ -77,7 +79,8 @@ def slider_for(name, value):
     if name == "wind":
         return clamp(value / 0.35, 0.0, 100.0)
     if name == "temperature":
-        return clamp((value + 20.0) / 0.6, 0.0, 100.0)
+        low, high = TEMPERATURE_RANGE_C
+        return clamp((value - low) / (high - low) * 100.0, 0.0, 100.0)
     raise ValueError(f"unknown slider {name!r}")
 
 
@@ -137,6 +140,41 @@ def beaufort(speed_m_s):
 
 
 # ======================================================================
+# The base weather (what AUTO follows)
+# ======================================================================
+
+COMPASS_DEGREES = {"N": 0.0, "NE": 45.0, "E": 90.0, "SE": 135.0,
+                   "S": 180.0, "SW": 225.0, "W": 270.0, "NW": 315.0}
+
+
+@dataclass(frozen=True)
+class BaseWeather:
+    """The weather the engine says it is, before any slider."""
+    temp_c: float
+    humidity_pct: float
+    precip_mm_h: float
+    cloud_fraction: float             # 0..1
+    wind_m_s: float
+    clear_sky_index: float = None     # measured GHI / clear-sky GHI for the hour; None = unknown
+
+
+class CalmWeather:
+    """A fixed, calm, dry, clear 20 C day: the base weather for tests and demos."""
+
+    def __init__(self, temp_c=20.0, humidity_pct=60.0, wind_m_s=2.0):
+        self.weather = BaseWeather(temp_c, humidity_pct, 0.0, 0.0, wind_m_s, None)
+
+    def at(self, when_utc):
+        return self.weather
+
+
+def load_weather_settings(path=CITY_CONFIG):
+    """The `weather:` section of config/city.yaml."""
+    with open(path, encoding="utf-8") as file:
+        return yaml.safe_load(file)["weather"]
+
+
+# ======================================================================
 # The state the user controls, and the conditions they produce
 # ======================================================================
 
@@ -182,6 +220,7 @@ class Conditions:
     snowfall_cm_h: float
 
     air_temperature_c: float
+    humidity_pct: float
     wind_speed_m_s: float          # at 10 m
     wind_from_deg: float           # direction it blows FROM (180 = from the south)
 
@@ -208,6 +247,12 @@ class Conditions:
         return cloud_name(self.cloud_fraction)
 
 
+def _split(ghi, apparent_zenith, day_of_year, pressure):
+    """Beam and diffuse from a GHI (smart_grid.core.sky.split_ghi; imported here to avoid a cycle)."""
+    from smart_grid.core.sky import split_ghi
+    return split_ghi(ghi, apparent_zenith, day_of_year, pressure)
+
+
 def _load_panel_models(path=CONFIG_DIR / "solar.yaml"):
     with open(path, encoding="utf-8") as file:
         data = yaml.safe_load(file)
@@ -215,7 +260,11 @@ def _load_panel_models(path=CONFIG_DIR / "solar.yaml"):
 
 
 class LiveWeather:
-    """Turns the sliders plus Berea's typical weather into the conditions right now.
+    """Turns the engine's base weather plus the sliders into the conditions right now.
+
+    sky     smart_grid.core.sky.SkyModel: the sun and clear-sky sunlight
+    base    anything with .at(when_utc) -> BaseWeather (the engine's replay or
+            generated weather); None = CalmWeather
 
     Call step(time) every frame. It remembers what builds up over time:
     snow on the ground and panels, recent rain, dirt, wet roads, and where
@@ -224,13 +273,14 @@ class LiveWeather:
 
     TYPICAL_TILT_DEG = 26.6      # the town's most common roof pitch (6/12)
 
-    def __init__(self, weather_model, controls=None, seed=2026):
-        self.weather = weather_model
-        self.climate = weather_model.climate
-        self.models = self.climate.models
+    def __init__(self, sky, base=None, controls=None, seed=2026, settings=None):
+        self.sky = sky
+        self.base = base or CalmWeather()
+        self.models = settings or load_weather_settings()
         self.controls = controls or WeatherControls()
         self.snow_model, self.soiling_model, self.typical_soiling = _load_panel_models()
         self.clouds = CloudField(feature_tiles=float(self.models.get("cloud_feature_tiles", 9)), seed=seed)
+        self.wind_from_by_month = [COMPASS_DEGREES[d] for d in self.models["wind_from_by_month"]]
 
         self.cloud_offset = [0.0, 0.0]
         self._last = None
@@ -250,7 +300,7 @@ class LiveWeather:
     def prime(self, when_utc, snow_cm=0.0, panel_snow=0.0):
         """Start from a given build-up (e.g. 'the morning after a snowstorm')."""
         self._reset_build_up()
-        ratio = float(self.models.get("snow_to_liquid_ratio", 11))
+        ratio = float(self.models.get("snow_to_liquid_ratio", 10))
         self.snow_water_mm = snow_cm * 10.0 / ratio
         self.panel_snow = clamp(panel_snow)
         self._last = when_utc
@@ -260,8 +310,9 @@ class LiveWeather:
         return self.clouds.shade(cols, rows, conditions.cloud_offset, conditions.cloud_fraction)
 
     def step(self, when_utc):
-        typical = self.weather.now(when_utc, 0.0)     # clear-sky sun, typical temperature/wind
-        local = typical.local
+        sky = self.sky.now(when_utc, 0.0)            # where the sun is, and the clear-sky light
+        local = sky.local
+        base = self.base.at(when_utc)
         m = self.models
 
         # How much simulated time passed. A big jump (picking a scenario date)
@@ -277,50 +328,51 @@ class LiveWeather:
 
         c = self.controls
 
-        # --- Precipitation and cloud ----------------------------------------
-        precip = rain_mm_h(c.rain) if c.rain is not None else 0.0
-        cover = cloud_percent(c.cloud) / 100.0 if c.cloud is not None else 0.0
-        if precip > 0.0:
+        # --- Precipitation and cloud: a slider wins, else the engine's weather ---
+        precip = rain_mm_h(c.rain) if c.rain is not None else max(base.precip_mm_h, 0.0)
+        cover = cloud_percent(c.cloud) / 100.0 if c.cloud is not None else clamp(base.cloud_fraction)
+        if c.rain is not None and precip > 0.0:
+            # A hand-set rain needs clouds (real hours already come with their own clouds).
             minimum = float(m.get("min_cloud_when_raining", 0.8))
             overcast = float(m.get("overcast_from_mm_h", 2.5))
             cover = max(cover, minimum + (1.0 - minimum) * min(1.0, precip / overcast))
 
-        # --- Temperature ---------------------------------------------------------
-        if c.temperature is not None:
-            air = temperature_c(c.temperature)
-        else:
-            low, high = self.climate.daily_extremes(local.date())
-            mean = (low + high) / 2.0
-            k = float(m.get("diurnal_range_cloud_effect", 0.25))
-            # Clear days swing more than normal, overcast days less (Dai et al. 1999).
-            air = mean + (typical.air_temperature_c - mean) * (1.0 + k * (1.0 - 2.0 * cover))
-
-        # --- Wind ------------------------------------------------------------------
-        wind = wind_m_s(c.wind) if c.wind is not None else typical.wind_speed_m_s
-        wind_from = self.climate.wind_direction(local.date())
+        air = temperature_c(c.temperature) if c.temperature is not None else base.temp_c
+        wind = wind_m_s(c.wind) if c.wind is not None else max(base.wind_m_s, 0.0)
+        wind_from = self.wind_from_by_month[local.month - 1]
 
         # --- Rain or snow ----------------------------------------------------------
         cold, warm = float(m.get("all_snow_below_c", 0.0)), float(m.get("all_rain_above_c", 2.0))
         snow_share = clamp((warm - air) / (warm - cold)) if precip > 0 else 0.0
         rain = precip * (1.0 - snow_share)
         snow_water = precip * snow_share                       # mm of water per hour
-        ratio = float(m.get("snow_to_liquid_ratio", 11))
+        ratio = float(m.get("snow_to_liquid_ratio", 10))
         snowfall_cm_h = snow_water * ratio / 10.0
 
         # --- Sunlight through broken clouds -----------------------------------------
-        # Two states: in a gap the sun's full clear-sky beam gets through; under a
-        # cloud only sky light does. Sky light rises with cloud (light scattered by
-        # bright cloud sides). The mix is set so the AVERAGE equals Kasten & Czeplak.
-        cos_z = max(math.cos(math.radians(typical.sun.apparent_zenith)), 0.0)
-        ghi_mean = typical.ghi_clear * (1.0 - 0.75 * cover ** 3.4)
-        if typical.ghi_clear <= 0.0:
-            dni_sun = dhi = ghi_mean = 0.0
-        elif cover >= 0.999:
-            dni_sun, dhi = 0.0, ghi_mean
+        # Two states: in a gap the sun's beam gets through; under a cloud only sky
+        # light does. With real hours (no cloud or rain slider) the town average
+        # follows the MEASURED sunlight: clear sky now x the hour's clear-sky index,
+        # split into beam and diffuse with DISC. A cloud or rain slider uses
+        # Kasten & Czeplak for the chosen cover instead.
+        cos_z = max(math.cos(math.radians(sky.sun.apparent_zenith)), 0.0)
+        measured = c.cloud is None and c.rain is None and base.clear_sky_index is not None
+        if sky.ghi_clear <= 0.0:
+            dni_sun = dhi = 0.0
+        elif measured:
+            ghi_target = sky.ghi_clear * clamp(base.clear_sky_index, 0.0, 1.0)
+            dni_mean, dhi = _split(ghi_target, sky.sun.apparent_zenith, local.timetuple().tm_yday,
+                                   self.sky.pressure)
+            dni_sun = 0.0 if cover >= 0.999 else min(sky.dni, dni_mean / max(1.0 - cover, 1e-3))
+            dhi = max(ghi_target - (1.0 - cover) * dni_sun * cos_z, 0.0)
         else:
-            dni_sun = typical.dni
-            dhi = max(typical.dhi, ghi_mean - (1.0 - cover) * dni_sun * cos_z)
-            ghi_mean = dhi + (1.0 - cover) * dni_sun * cos_z
+            ghi_target = sky.ghi_clear * (1.0 - 0.75 * cover ** 3.4)          # Kasten & Czeplak
+            if cover >= 0.999:
+                dni_sun, dhi = 0.0, ghi_target
+            else:
+                dni_sun = sky.dni
+                dhi = max(sky.dhi, ghi_target - (1.0 - cover) * dni_sun * cos_z)
+        ghi_mean = dhi + (1.0 - cover) * dni_sun * cos_z
         dni_mean = (1.0 - cover) * dni_sun
 
         # --- Build-up over time ---------------------------------------------------
@@ -342,18 +394,19 @@ class LiveWeather:
         return Conditions(
             when_utc=when_utc,
             local=local,
-            sun=typical.sun,
-            events=typical.events,
+            sun=sky.sun,
+            events=sky.events,
             ghi=ghi_mean, dni=dni_mean, dhi=dhi, dni_sun=dni_sun,
-            ghi_clear=typical.ghi_clear,
-            dni_extra=typical.dni_extra,
-            airmass=typical.airmass,
+            ghi_clear=sky.ghi_clear,
+            dni_extra=sky.dni_extra,
+            airmass=sky.airmass,
             cloud_fraction=cover,
             precip_mm_h=precip,
             snow_share=snow_share,
             rain_mm_h=rain,
             snowfall_cm_h=snowfall_cm_h,
             air_temperature_c=air,
+            humidity_pct=float(base.humidity_pct),
             wind_speed_m_s=wind,
             wind_from_deg=wind_from,
             albedo=0.2 + (0.65 - 0.2) * cover_ground,    # pvlib: grass 0.20, snow 0.65
@@ -371,7 +424,7 @@ class LiveWeather:
     def _update_snow(self, hours, air, snow_water, snowfall_cm_h, ghi):
         if hours <= 0:
             return
-        ratio = float(self.models.get("snow_to_liquid_ratio", 11))
+        ratio = float(self.models.get("snow_to_liquid_ratio", 10))
         melt = float(self.models.get("snowmelt_mm_per_c_day", 3.0))
 
         # Ground: add new snow, melt by degree-days.

@@ -1,8 +1,11 @@
 """Simulation time: a real calendar date and time in the town's time zone.
 
 The clock keeps UTC internally (physics such as the Sun's position needs it)
-and shows local time on screen (with daylight saving: EDT in summer, EST in
-winter). At the default speed, 1 real minute = 1 simulated hour.
+and shows local time on screen (with daylight saving: CDT in summer, CST in
+winter, for Houston). At the default speed, 1 real minute = 1 simulated hour.
+
+An optional earliest/latest moment keeps the clock inside the data being
+replayed: time stops (and pauses) at the end instead of running past it.
 """
 
 import calendar
@@ -15,19 +18,33 @@ class SimulationClock:
     SPEEDS = (1, 10, 60, 600, 3600)
     DEFAULT_SPEED = 60
 
-    def __init__(self, start="2026-06-21 05:30", timezone_name="America/New_York"):
+    def __init__(self, start="2024-06-21 05:30", timezone_name="America/Chicago",
+                 earliest=None, latest=None):
         self.zone = ZoneInfo(timezone_name)
-
-        if isinstance(start, str):
-            start = datetime.fromisoformat(start)
-        if start.tzinfo is None:
-            start = start.replace(tzinfo=self.zone)
-
-        self.start_utc = start.astimezone(timezone.utc)
+        self.start_utc = self._to_utc(start)
+        self.earliest_utc = self._to_utc(earliest) if earliest is not None else None
+        self.latest_utc = self._to_utc(latest) if latest is not None else None
         self.elapsed_seconds = 0.0
 
         self.speed_index = self.SPEEDS.index(self.DEFAULT_SPEED)
         self.paused = False
+
+    def _to_utc(self, moment):
+        """A string or datetime (naive = local zone) as an aware UTC datetime."""
+        if isinstance(moment, str):
+            moment = datetime.fromisoformat(moment)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=self.zone)
+        return moment.astimezone(timezone.utc)
+
+    def _keep_in_range(self):
+        """Stay between earliest and latest; reaching the end pauses the clock."""
+        now = self.now_utc
+        if self.earliest_utc is not None and now < self.earliest_utc:
+            self.elapsed_seconds = (self.earliest_utc - self.start_utc).total_seconds()
+        if self.latest_utc is not None and now >= self.latest_utc:
+            self.elapsed_seconds = (self.latest_utc - self.start_utc).total_seconds()
+            self.paused = True
 
     # ------------------------------------------------------------------
     # Reading the time
@@ -62,7 +79,7 @@ class SimulationClock:
 
     @property
     def zone_text(self):
-        return self.now.tzname()          # "EDT" or "EST"
+        return self.now.tzname()          # "CDT" or "CST" in Houston
 
     @property
     def hour(self):
@@ -77,6 +94,7 @@ class SimulationClock:
     def update(self, real_seconds):
         if not self.paused:
             self.elapsed_seconds += real_seconds * self.speed
+            self._keep_in_range()
 
     def toggle_pause(self):
         self.paused = not self.paused
@@ -96,6 +114,7 @@ class SimulationClock:
         if local_time.tzinfo is None:
             local_time = local_time.replace(tzinfo=self.zone)
         self.elapsed_seconds = (local_time.astimezone(timezone.utc) - self.start_utc).total_seconds()
+        self._keep_in_range()
 
     def shift_days(self, days):
         """Same wall-clock time, another day (handles daylight-saving days)."""

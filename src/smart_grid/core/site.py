@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+CONFIG_DIR = Path(__file__).resolve().parents[3] / "config"
 CITY_CONFIG = CONFIG_DIR / "city.yaml"
 
 
@@ -20,7 +20,7 @@ class Site:
     latitude: float        # degrees north
     longitude: float       # degrees east (west is negative)
     elevation_m: float
-    timezone: str          # IANA name, e.g. "America/New_York"
+    timezone: str          # IANA name, e.g. "America/Chicago"
 
     def __post_init__(self):
         if not -90 <= self.latitude <= 90:

@@ -2,8 +2,8 @@
 
 import pytest
 
-from smart_grid.city import load_city
-from smart_grid.network import PowerNetwork
+from smart_grid.core.city import load_city
+from smart_grid.core.network import PowerNetwork
 
 
 @pytest.fixture

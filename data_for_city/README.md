@@ -17,12 +17,12 @@ Dream City is a made-up suburb of Houston, Texas, with 2,000 houses plus a hospi
 | Split | train 2022-01-01 to 2023-12-31 (17,520 hours); test 2024-01-01 to 2024-12-31 (8,784 hours) |
 | Time rule | Each timestamp is the **start** of its hour. The values describe that whole hour |
 | Power rule | kW = average power over the hour, which is the same number as the kWh used in it |
-| Built by | `scripts/build_dream_city.py`, with settings in `config/dream_city.yaml` |
+| Built by | `scripts/build_dataset.py`, with settings in `config/dataset.yaml` (and the site in `config/city.yaml`) |
 
 Rebuild the CSV with one command from the project folder (the first run downloads about 125 MB into `data_for_city/raw/` and takes about 5 minutes; later runs take about 30 seconds):
 
 ```
-python scripts/build_dream_city.py
+python scripts/build_dataset.py
 ```
 
 ## Columns
@@ -185,7 +185,7 @@ One constant per facility makes its **2022–2023** average equal to floor area 
 | Mall (strip center) | 120,000 ft² | Strip shopping center | 20.6 | 2,472 | 282.2 / 280.6 | 544 | BUSMEDLF |
 | **All five** | | | | **6,324** | **721.9 / 719.8** | 1,220 (together) | |
 
-Change any size in `config/dream_city.yaml` and rebuild.
+Change any size in `config/dataset.yaml` and rebuild.
 
 ### 5. Gaps
 
@@ -236,7 +236,7 @@ What the figures show:
 
 ## Validation against real-world benchmarks
 
-`python scripts/validate_dream_city.py` reruns every check here. The benchmarks are cached in `data_for_city/raw/benchmarks/`.
+`python scripts/validate_dataset.py` reruns every check here. The benchmarks are cached in `data_for_city/raw/benchmarks/`.
 
 **Result: 6 of 6 graded checks pass.** Check 3b is reported without a pass mark, for the reason given in its row.
 
@@ -328,7 +328,7 @@ What the figures show:
 - **The business shapes are generic.** Each one is the average of thousands of businesses in a load-factor class, so the school has no summer holiday and the mall has no exact opening hours.
 - **CBECS intensities are US averages from 2018**, not Houston-specific. The weather-driven shape carries the Houston climate; CBECS only sets each facility's yearly total.
 - **No holiday column.** Holidays such as Christmas affect demand but aren't flagged.
-- **No rooftop solar.** These houses have no solar panels, unlike the Berea town in the app.
+- **No rooftop solar in the data.** `houses_kw` is what the houses use; the Virtual City Engine adds each tile's rooftop solar on top (net load = demand - solar).
 - **Our "demand" is itself a model output.** `houses_kw` and `business_kw` come from ERCOT's settlement models, run on observed weather. They are smoother and more weather-driven than metered load (no holidays, outages or behaviour noise). A model trained to predict them from weather will look more accurate than it would on a real town's meters.
 
 ## Sources
@@ -350,10 +350,10 @@ Before publishing this dataset (e.g. on Kaggle), read each source's terms of use
 ## Files
 
 ```
-config/dream_city.yaml          site, period, houses and facility sizes
-scripts/build_dream_city.py     the whole build: python scripts/build_dream_city.py [--refresh]
-scripts/validate_dream_city.py  the six benchmark checks: python scripts/validate_dream_city.py
-tests/test_build_dream_city.py  offline tests: daylight saving, units, NASA parsing, gaps, scaling
+config/dataset.yaml             period, split, houses and facility sizes (the site is in config/city.yaml)
+scripts/build_dataset.py        the whole build: python scripts/build_dataset.py [--refresh]
+scripts/validate_dataset.py     the six benchmark checks: python scripts/validate_dataset.py
+tests/scripts/test_build_dataset.py  offline tests: daylight saving, units, NASA parsing, gaps, scaling
 data_for_city/raw/              downloads, cached ERCOT extracts and benchmarks (git-ignored)
 data_for_city/processed/        the CSV (git-ignored)
 data_for_city/figures/          the two week plots and the two validation plots

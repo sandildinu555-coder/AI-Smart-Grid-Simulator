@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from pvlib import pvsystem
 
-from roof_solar_model import RooftopSolarFleet, default_catalog, default_weather
-from smart_grid.city import load_city
+from smart_grid.solar.rooftop_solar import RooftopSolarFleet, default_catalog, default_weather
+from smart_grid.core.city import load_city
 
 
 @pytest.fixture(scope="module")
@@ -69,7 +69,7 @@ def test_no_power_at_night(fleet, weather):
 
 
 def test_clear_june_noon_power(fleet, weather):
-    out = fleet.update(weather.now(local("2026-06-21 13:39")))      # solar noon, EDT
+    out = fleet.update(weather.now(local("2026-06-21 13:23")))      # solar noon in Houston, CDT
     assert 8000 < out.total_ac_kw < 10000                         # of 12 MW of panels
 
 

@@ -3,7 +3,7 @@
 These change every frame, so they are NOT part of the cached city picture;
 they are drawn over it (a few milliseconds per frame).
 
-Cloud shadows come from the engine's cloud field (smart_grid.clouds), the
+Cloud shadows come from the engine's cloud field (smart_grid.core.clouds), the
 same one that dims the house tiles' solar panels, so what you see is what
 the panels get.
 """
