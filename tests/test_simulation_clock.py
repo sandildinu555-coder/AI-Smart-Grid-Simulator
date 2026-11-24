@@ -1,0 +1,73 @@
+"""The simulation clock: real dates, US Eastern time, daylight saving."""
+
+from datetime import datetime
+
+import pytest
+
+from simulation_clock import SimulationClock
+
+
+def test_starts_at_the_given_local_time():
+    clock = SimulationClock("2026-06-21 05:30")
+    assert clock.time_text == "05:30:00"
+    assert clock.date_text == "Sun 21 Jun 2026"
+    assert clock.zone_text == "EDT"
+    assert clock.day == 1
+
+
+def test_winter_shows_standard_time():
+    assert SimulationClock("2026-12-21 12:00").zone_text == "EST"
+
+
+def test_default_speed_is_one_sim_hour_per_real_minute():
+    clock = SimulationClock("2026-06-21 05:30")
+    clock.update(60.0)                      # one real minute
+    assert clock.time_text == "06:30:00"
+
+
+def test_pause_stops_time():
+    clock = SimulationClock("2026-06-21 05:30")
+    clock.toggle_pause()
+    clock.update(60.0)
+    assert clock.time_text == "05:30:00"
+
+
+def test_spring_forward_skips_an_hour():
+    # 8 March 2026: US clocks jump from 02:00 EST to 03:00 EDT.
+    clock = SimulationClock("2026-03-08 01:30")
+    clock.update(60.0)                      # one real minute = one sim hour
+    assert clock.time_text == "03:30:00"
+    assert clock.zone_text == "EDT"
+
+
+def test_shift_days_keeps_the_wall_clock_time_across_dst():
+    clock = SimulationClock("2026-03-07 12:00")
+    clock.shift_days(1)
+    assert clock.now.replace(tzinfo=None) == datetime(2026, 3, 8, 12, 0)
+    clock.shift_days(-1)
+    assert clock.now.replace(tzinfo=None) == datetime(2026, 3, 7, 12, 0)
+
+
+def test_shift_months_clamps_the_day():
+    clock = SimulationClock("2026-01-31 09:00")
+    clock.shift_months(1)
+    assert clock.now.replace(tzinfo=None) == datetime(2026, 2, 28, 9, 0)
+    clock.shift_months(11)
+    assert clock.now.replace(tzinfo=None) == datetime(2027, 1, 28, 9, 0)
+
+
+def test_speed_steps():
+    clock = SimulationClock()
+    assert clock.speed == 60
+    clock.faster()
+    assert clock.speed == 600
+    for _ in range(10):
+        clock.slower()
+    assert clock.speed == 1
+
+
+def test_reset_goes_back_to_the_start():
+    clock = SimulationClock("2026-06-21 05:30")
+    clock.update(3600)
+    clock.reset()
+    assert clock.time_text == "05:30:00"

@@ -172,3 +172,354 @@ Neither is visible in the current layout. Fix them only if they show up.
 
 **Why:** The detailed designs are about 40,000 shapes. Redrawing all of them every frame took 24 ms, which is too slow for 60 FPS.
 **Watch out:** When the engine starts animating the city (day/night, lit windows, power flow), that state must go into the cache key, or the picture won't update.
+
+## 2026-11-22 · A real calendar clock (Berea, US Eastern time)
+
+**Decisions:**
+- `simulation_clock.py` now runs on real dates, with UTC inside and local time on screen. Daylight saving works (EDT in summer, EST in winter).
+- The start time comes from `config/city.yaml`: 21 June 2026, 05:30, just before the summer-solstice sunrise.
+- Speeds are 1x, 10x, 60x (default: 1 real minute = 1 sim hour), 600x and 3600x (a day in 24 s).
+- Controls can jump ±1 day or ±1 month.
+
+**Why:** The sun, the moon and the seasons all need a real date and time.
+
+## 2026-11-22 · Sunrise is NOT 6 a.m. in Berea (pushback)
+
+**Decision:** Use real astronomy instead of a fixed 6:00 sunrise.
+**Why:**
+- Berea sits at 84.3° W, near the western edge of the Eastern time zone (centred on 75° W), so its solar noon is late: 13:39 EDT in June, 12:35 EST in December.
+- Sunrise therefore ranges from 06:16 EDT (21 June) to 07:48 EST (21 December), and gets near 08:00 EDT in early November, before daylight saving ends.
+- A fixed 6 a.m. sunrise would be physically wrong for this town.
+
+## 2026-11-22 · Sun: NREL's Solar Position Algorithm (via pvlib)
+
+**Decision:**
+- The Sun's position comes from SPA (accurate to 0.0003°).
+- Each simulated day is computed once, minute by minute (~10 ms), then interpolated each frame (microseconds).
+
+**Validated:** Against the US Naval Observatory for 4 dates in 2026. Sunrise, solar noon, sunset and civil twilight all agree within 1 minute (USNO rounds to the minute). Noon sun height matches the hand calculation 90 − latitude ± 23.44°: 75.87° on 21 June and 29.0° on 21 December.
+
+## 2026-11-22 · Moon: Astronomical Almanac low-precision formulas
+
+**Decision:** Our own `moon_state()` uses the Almanac formulas (~0.3°), plus parallax and refraction. pvlib has no Moon.
+**Validated:** Against all 8 USNO primary phases tested (within 0.2°, lit fraction within 1%) and 8 USNO moonrise/moonset times for Berea (all within 1 minute).
+**Rejected:** skyfield or astropy. They need extra packages or downloaded ephemeris files, for no visible gain.
+
+## 2026-11-22 · Map compass: +col = east, +row = south
+
+**Decision:** North is up-right on screen, so the morning sun lights the right-hand walls and the noon sun lights the left-hand (south) walls.
+**Why:** The roads already run on a grid, and US towns are usually laid out north-south / east-west. This orientation also keeps both visible walls lit at midday.
+
+## 2026-11-22 · Weather from real normals (Phase 2 will add randomness)
+
+**Decisions:**
+- **Temperature:** daily high/low from NOAA 1991-2020 normals, Berea College station (USC00150619). The hour-by-hour curve uses Parton & Logan (1981). We rescaled the night-time exponential so it meets the next morning's low exactly; the original has a ~1 °C jump at dawn.
+- **Wind:** Lexington's monthly averages (NWS, 1991-2020). Berea has no wind normals.
+- **Clear-sky sunlight:** Ineichen-Perez model with pvlib's Linke turbidity climatology.
+- **Clouds:** Kasten & Czeplak (1980), GHI × (1 − 0.75 N^3.4), so 100 % overcast leaves 25 %. The beam/diffuse split uses DISC, scaled so 0 % cloud equals the clear sky exactly.
+
+**Known limits:**
+- Every 21 June is the same "typical" day for now.
+- K&C slightly overestimates sunlight under partly cloudy skies (Ahamed et al. 2017).
+- No snow yet.
+
+## 2026-11-22 · Rooftop solar: real products and the PVWatts/SAM chain
+
+**Decision:** `roof_solar_model.py` runs the standard NREL chain, using pvlib's implementations:
+1. Perez sky model
+2. Glass reflection ("physical" IAM)
+3. SAM NOCT cell temperature, with a 3" rail standoff
+4. PVWatts DC power with each datasheet's temperature coefficient and low-light curve (Marion k)
+5. PVWatts default losses minus availability (10.1 %), plus LID and 0.5 %/yr ageing
+6. PVWatts inverter curve, with clipping at the real AC rating
+
+**The town's fleet:**
+- **Panels:** REC Alpha Pure-R (HJT), Qcells Q.TRON (TOPCon), Jinko Tiger Neo (TOPCon) and Qcells Q.PEAK DUO (older PERC).
+- **Inverters:** Enphase IQ8A/IQ8M microinverters on 56 % of homes, SolarEdge SE6000H + S440 optimizers on the rest.
+- **Roof directions:** 56 % south, 23 % west, 21 % east (LBNL Tracking the Sun).
+- **Mix:** drawn per home from these shares with a fixed seed, so the town is the same every run.
+- **Code layout:** all 2,000 homes are numpy arrays, about 2 ms per update.
+
+**Checks:**
+- The REC datasheet's NMOT power (327 W) is reproduced.
+- Clear 21 June: 8.9 MW town peak at solar noon, 35.8 kWh per home.
+- Clear 21 December: 19 kWh per home.
+- Overcast: about 24 % of clear.
+
+**Kept:** 6 kW per home (the CLAUDE.md spec), even though the 2024 US median is 7.2 kW. It's a one-line change in `config/solar.yaml`.
+**Not modelled yet:** spectral effects, snow, real shading geometry (a flat 3 % loss for now).
+
+## 2026-11-22 · No NVIDIA PhysicsNeMo here
+
+**Decision:** Not used.
+**Why:** PhysicsNeMo trains neural networks to *approximate* physics that is expensive to solve, such as fluid flow or heat transfer. Sun position, sky light and PV power already have exact, validated closed-form models that run in microseconds on a CPU. A neural network would only be a slower, less accurate copy. It stays an optional stretch goal, as in CLAUDE.md.
+
+## 2026-11-22 · Day and night in the city view
+
+**Decisions:**
+- `ui/lighting.py` lights every surface from the real sunlight: beam × cos(angle) + sky light + ground bounce, through a square-root brightness curve. Low sun gives warm light; shade, twilight and night are bluish. The Moon brightens the night by its phase and height.
+- **Shadows:** the solid shapes of every building (collected once) are pushed along the sun direction by height / tan(elevation). Each shape's convex hull is drawn on a shadow layer, clipped to the ground. Overcast removes them, because the beam is gone.
+- **Lights:**
+  - Outdoor light level in lux = GHI × 110, or a twilight curve (400 lux at sunset, 3.4 lux at −6°).
+  - Indoor lights come on below ~3000 lux, by building schedule. Homes peak at 19-20 h; hospital and police are 24/7.
+  - Street lamps have photocells: on below 30 lux.
+  - Signs glow at night.
+- **Speed:** the picture is cached until the light changes visibly (sun moved 1.5° / 3°, sunlight changed 40 W/m²...). A redraw costs ~30 ms, frames otherwise ~3 ms, so it stays smooth even at 3600x.
+
+## 2026-11-22 · Where the new code lives
+
+**Decision:**
+- Engine physics is in the package: `src/smart_grid/site.py`, `astronomy.py`, `weather.py`.
+- `roof_solar_model.py` and `simulation_clock.py` stay at the top level, as Sandil asked.
+- `solar_model.py` (the old sine-curve model) is no longer used by the app, but is kept with its tests until Sandil decides.
+
+**Later:** When `engine.step()` arrives (Phase 1), the solar model and the clock should move into the package, so the engine never imports top-level files. Ask first.
+
+## 2026-11-22 · Control Panel and weather sliders
+
+**Decision:** A CONTROL PANEL tab with two modes, as the CLAUDE.md spec asks.
+- **LIVE:** the clock keeps running. Pause, slower, faster, reset. Four sliders change the weather now.
+- **SCENARIO:** pick month, day, hour and minute (15-minute steps), or one of six presets (clear summer noon, passing clouds, thunderstorm, heat wave, snowstorm, morning after snow). The clock pauses.
+- The city stays visible on the left so you see it react.
+- Every slider has an **AUTO** button. AUTO temperature and wind follow the NOAA normals; AUTO cloud and rain mean clear and dry until the Phase 2 weather generator exists.
+
+**Slider 0–100 → real units.** Chosen so the whole Berea range fits and the middle of each slider is ordinary weather:
+
+| Slider | Formula | 0 / 50 / 100 |
+| --- | --- | --- |
+| Cloud | cover = s % | clear / half / overcast |
+| Rain / snow (water) | 50 · (s/100)² mm/h | 0 / 12.5 / 50 mm/h (squared, so the low end, where most rain is, gets most of the slider) |
+| Wind | 0.35 · s m/s | 0 / 17.5 / 35 m/s (Beaufort 0 → 12) |
+| Temperature | −20 + 0.6 · s °C | −20 / 10 / 40 °C |
+
+**How the town reacts** (`src/smart_grid/conditions.py`, engine side, no Pygame):
+- **Rain or snow:** linear blend, all snow at or below 0 °C, all rain from 2 °C. Jennings et al. 2018 found a 50/50 split at 1.0 °C.
+- **Snow depth:** 11 cm of snow per cm of water (Baxter et al. 2005, Kentucky stations). Melt is 3 mm of water per °C per day (USACE degree-day range).
+- **Snow on panels:** NREL/Marion model, the one pvlib uses.
+  - Buried when snow falls faster than 1 cm/h.
+  - Slides off when T > irradiance / −80, at 0.197 · sin(tilt) per hour.
+  - Gone when the ground has under 1 cm.
+- **Dirt (Kimber model):**
+  - More than 6 mm of rain in a day washes the panels.
+  - After a 14-day grace period, the loss grows 0.15 %/day, capped at 2 %.
+- **Rain makes clouds:**
+  - Any rain means at least 80 % cloud cover.
+  - Rain or snow at 2.5 mm/h or more (AMS "moderate") means full overcast.
+  - Before this rule, a snowstorm showed long sunny shadows, which is physically wrong.
+- **Clouds cut the day's temperature swing:** clear days get the normal range × 1.25, overcast × 0.75 (Dai, Trenberth & Karl 1999).
+
+**Broken clouds** (`src/smart_grid/clouds.py`):
+- A fractal noise map, thresholded so the requested fraction of ground is in shade.
+- It drifts downwind at 1.5 × the surface wind (1 tile ≈ 100 m).
+- **Two-state sunlight:** under a cloud a point gets sky light only; in a gap it gets the full clear-sky beam plus diffuse light. The diffuse level is set so the town average equals Kasten–Czeplak exactly (tested).
+- Each house tile's panels use the shade at that tile, so the fleet output swings up and down as clouds pass. These are the fast changes the grid brain will have to handle (1-minute swings up to ~2 MW).
+
+**Drawing:**
+- On a partly cloudy day the city is lit as a sunny spot. Cloud shadows are a per-frame overlay, darkened by exactly the ratio between shaded and sunny brightness, so nothing is darkened twice.
+- Building shadows fade by (1 − cloud), since only the gaps cast them.
+- Rain streaks and snowflakes are pushed sideways by the wind.
+- Snow whitens roofs, ground and panels.
+- Wet roads are up to 30 % darker.
+- Rain skies are dark grey.
+
+**Speed:**
+- Clear, rain or snow: 4–5 ms per frame.
+- Partly cloudy: about 12–13 ms, because cloud shadows and solar are recomputed every frame. That is still inside the 16.7 ms a 60 FPS frame allows.
+- The noise hashes each grid corner once per frame (a lookup table) instead of four times per sample. A test checks that it gives identical numbers.
+
+**Kept simple / later:**
+- No hail, fog or freezing rain. (Wind already cools the panels, through the NOCT cell-temperature model.)
+- Clouds don't spill outside the map edge.
+- The Phase 2 generator will drive AUTO cloud and rain from the Lexington sky statistics.
+
+## 2026-11-23 · Dream City: a separate, real-data Houston dataset
+
+**Decision:** Build a Kaggle-style hourly dataset (2022–2024) for a made-up 2,000-house Houston suburb from public data: NASA POWER weather and ERCOT load profiles.
+- `python scripts/build_dream_city.py` rebuilds it.
+- The town is described in `config/dream_city.yaml`.
+- The data card is `data_for_city/README.md`.
+
+**Why:** Real weather and real demand shapes to practise forecasting and anomaly detection on.
+**Kept apart:** The app and the Berea town never read it.
+
+## 2026-11-23 · Dream City time: UTC rows, hour-start labels, local calendar
+
+**Decisions:**
+- Every source is joined on UTC hours. Each timestamp is the start of its hour, and the values describe the whole hour.
+- The window is 2022-01-01 00:00 to 2024-12-31 23:00 UTC (26,304 rows). In Houston time that is 31 Dec 2021 18:00 to 31 Dec 2024 17:00, so ERCOT's 2021 file is needed for 6 hours.
+- `date`, `hour`, `day_of_week`, `is_weekend` and `season` use local time.
+- `local_time` keeps its UTC offset, so the repeated November hour stays unambiguous.
+- `season` is meteorological (Dec–Feb is winter, and so on), from the local month. Sandil writes `season_for`.
+
+**Why:**
+- UTC has no daylight saving, so no hour is missing or repeated.
+- NASA POWER labels hours by their start. A check confirms it: NASA's sunlight matches pvlib's clear sky best at a 0-minute shift (r = 0.926, against 0.913 at −30 min and 0.915 at +30 min).
+- People, and so electricity use, follow the local clock.
+
+## 2026-11-23 · ERCOT daylight saving: count forward from local midnight
+
+**Decision:** Interval k of an ERCOT local day starts at local midnight (in UTC) + (k − 1) × 15 min. ERCOT's clock times are never read.
+**Why:**
+- ERCOT numbers a day's quarter-hours in the order they happen:
+  - 96 on a normal day;
+  - 92 on the March day, because 02:00–03:00 never happens;
+  - 100 on the November day, because 01:00–02:00 happens twice.
+- Midnight is never skipped or repeated, because US clocks change at 2 a.m.
+- A check confirms ERCOT gives exactly 92 or 100 values on all six clock-change days.
+
+## 2026-11-23 · 15-minute kWh to hourly kW: sum the four
+
+**Decision:** Hourly kW = the sum of the four 15-minute kWh values in that UTC hour.
+**Why:**
+- kWh used in one hour ÷ 1 h = average kW. Averaging the four values would give a quarter of the true kW.
+- Central time is a whole number of hours from UTC, so each UTC hour holds exactly four intervals.
+
+## 2026-11-23 · houses_kw: 2,000 average COAST homes
+
+**Decision:** One home = 72.5 % RESLOWR + 27.5 % RESHIWR (ERCOT COAST profiles), so `houses_kw` = 2,000 × that blend.
+- The weights are the shares of COAST homes ERCOT puts on each profile, averaged over 33 Profile Type Counts snapshots from 2022–2024.
+
+**Why:**
+- ERCOT's profiles already describe one average premise. That works out to about 16,000 kWh a year, above EIA's Texas average of 13,750, as expected on the hot, humid coast.
+- RESLOWR alone (COAST's default) would leave out the electrically heated homes. Those homes drive winter peaks such as the January 2024 freeze.
+
+**Rejected:** The rooftop-PV profiles. The dataset is gross use; solar can be modelled from `solar_w_m2`.
+
+## 2026-11-23 · business_kw: ERCOT shape, CBECS size
+
+**Decision:** Each facility = an ERCOT COAST business profile × one constant. The constant makes its 2022–2024 average equal floor area × EIA CBECS 2018 kWh/ft²/yr ÷ 8,760 h.
+
+| Facility | Floor area | kWh/ft²/yr | Average kW | ERCOT shape |
+| --- | --- | --- | --- | --- |
+| Hospital | 100,000 ft² | 28.8 | 329 | BUSHILF |
+| Police | 10,000 ft² | 12.8 | 15 | BUSHILF |
+| School | 70,000 ft² | 8.4 | 67 | BUSLOLF |
+| Town hall | 20,000 ft² | 12.8 | 29 | BUSMEDLF |
+| Strip mall | 120,000 ft² | 20.6 | 282 | BUSMEDLF |
+
+**Why:**
+- ERCOT has no hospital or school profiles. It only has business classes by load factor (average ÷ peak): HILF > 0.6, MEDLF 0.4–0.6, LOLF < 0.4.
+- CBECS gives measured electricity use per ft² by building type.
+- One constant for all three years keeps the real differences between years.
+
+**Known limits:**
+- The shapes average many businesses, so the school has no summer break.
+- CBECS is a 2018 US average.
+
+## 2026-11-23 · Dream City gaps: fill only what we can honestly interpolate
+
+**Decision:**
+- Weather holes of up to 6 h, and ERCOT holes of up to 1 h, get a straight line in time.
+- Sunlight is filled through the clear-sky index, so a hole at dawn follows the sun up.
+- Longer holes, or holes at either end, stop the build.
+- The build prints how many values it filled in each column.
+
+**Result:** Nothing needed filling in 2022–2024.
+
+## 2026-11-23 · Dream City tooling
+
+**Decisions:**
+- `openpyxl` is added to `requirements.txt`. ERCOT now ships each year as an `.xlsx` workbook inside the zip, not the CSVs its 2011 layout document describes.
+- Reading one yearly workbook takes about a minute, so the build caches the COAST rows in `data_for_city/raw/ercot/`.
+- `data_for_city/raw/` and `data_for_city/processed/` are gitignored (rule 5). `data_for_city/README.md` and `data_for_city/figures/` are committed.
+
+## 2026-11-23 · data/ renamed to data_for_city/
+
+**Decision:** The Dream City data folder is now `data_for_city/`. Every folder path was updated in:
+- `.gitignore`
+- `scripts/build_dream_city.py`
+- `config/dream_city.yaml`
+- the data card
+- the Dream City entries above
+
+**Why:** Sandil's call.
+**Note:** A plain rename, not `git mv`: nothing in the folder had been committed yet, so there was no history to keep, and `git mv` refuses untracked files. `data_for_city/raw/` and `data_for_city/processed/` stay git-ignored.
+
+## 2026-11-23 · Dream City validated against real-world benchmarks
+
+**Decision:** `scripts/validate_dream_city.py` compares the dataset with outside sources. All 6 graded checks pass; the results are in the data card's *Validation* section.
+- **Houses:** 16,022 kWh a year vs EIA's 13,752 (+17 %).
+- **Summer/winter ratio:** 2.24 vs ERCOT Coast's 1.43.
+- **Peak hours:** 18–19 h for homes, 15–16 h for facilities.
+- **Facilities:** kWh/ft² and weekday/weekend use.
+- **Weather:** within 0.9 °C and 22 % rain of the IAH station.
+- **Sunlight:** 1,729 vs NREL NSRDB's 1,756 kWh/m².
+- **Correlation with real ERCOT Coast load:** r = 0.94 hourly, reported without a pass mark.
+
+**Why no pass mark for the correlation:** our load is built from ERCOT's own Coast profiles and the same weather, so a high r is partly built in. It proves the timing (UTC, daylight saving), not independent agreement.
+**Open, needs Sandil's OK (nothing changed yet):**
+- Weather explains only about 12 % of the houses' gap to the Texas average. The proposed fix: take the level from EIA, adjusted for weather, as already done for the facilities.
+- The school drops only 1.47× at weekends; a school schedule would sharpen that.
+
+## 2026-11-23 · Houses: ERCOT shape, EIA level (replaces the unscaled ERCOT level)
+
+**Decision:** `houses_kw` = 2,000 × *k* × the RESLOWR/RESHIWR blend. *k* is one constant that makes a house's 2022–2024 average **13,980 kWh a year** (`kwh_per_house_year` in `config/dream_city.yaml`).
+- The target is EIA's Texas average home, 1,146 kWh/month = 13,752 kWh/yr (table 5A, 2023).
+- It is then × 1.0166 for Houston's weather vs Dallas–Fort Worth's, from a degree-day fit of the house.
+
+**Why:**
+- Unscaled, ERCOT's profiles gave 16,022 kWh a year, 17 % above EIA. Weather explained only ~12 % of that gap, because Houston's extra cooling is mostly offset by its milder winters.
+- ERCOT uses profiles only for their shape when settling bills, so their level isn't a measured average.
+- This matches how the facilities are scaled (CBECS level, ERCOT shape).
+
+**Effect:** `houses_kw` is 12.7 % lower everywhere; its shape is unchanged.
+- Houses peak at 10,157 kW (was 11,633); `total_kw` peaks at 11,216 kW.
+- Hourly r with ERCOT Coast load is 0.938.
+
+**Validation check 1** now passes by construction. It guards the target instead: the weather factor is recomputed from the data, and the check fails if the config drifts more than 1 % from it.
+**Sandil's call.**
+
+## 2026-11-23 · Virtual City Engine, Phase 0: Houston-time years, no 2024 leakage
+
+**Decisions:**
+- The dataset now covers whole **Houston-time** years: 2022-01-01 00:00 to 2024-12-31 23:00 Central. That is 26,304 rows, or 2022-01-01 06:00 to 2025-01-01 05:00 UTC.
+  - Rows are still stored and joined by UTC.
+- The split lives in `config/dream_city.yaml`:
+  - **train** 2022-01-01 to 2023-12-31 (17,520 hours);
+  - **test** 2024 (8,784 hours).
+- Every number the build fits from the data uses the train dates only:
+  - the houses' scale constant;
+  - each facility's scale constant;
+  - the RESLOWR/RESHIWR mix (21 snapshots from 2022–23 instead of 33 from 2022–24);
+  - the Houston weather factor behind the houses' yearly target.
+- The houses' target is now 13,847 kWh a year (factor 1.0069), down from 13,980 (factor 1.0166, fitted with 2024 inside).
+- Validation check 1's tolerance is now 0.1 %, down from 1 %.
+- NASA requests now ask only for the needed dates. The last one is the single UTC day 2025-01-01.
+- ERCOT's 2021 workbook is no longer needed.
+
+**Why:**
+- The split is by Houston calendar years, so year boundaries must be Houston midnights. Under the old UTC window, the first 6 rows were local 2021 and the last 6 hours of local 2024 were missing.
+- A scale constant is a fitted parameter, just like a scaler's mean. Fitting it with 2024 inside lets the test year shape the training data, so the test is no longer blind.
+- The weather factor shows the leak clearly. 2024 was Houston's hottest year on record and pushed the factor from 1.0069 to 1.0166. The old 1 % tolerance was too loose to notice.
+
+**Effect:**
+- In the training years, the houses use exactly their target, and the facilities their CBECS sizes.
+- 2024 houses use 2.2 % less than the training average. That is the test year's own real difference, no longer hidden by a constant fitted on it.
+
+**Rejected:**
+- Keeping the UTC window and splitting at 06:00 UTC on 1 January. That boundary falls in the middle of the local night, and it is easy to get wrong.
+
+## 2026-11-23 · Virtual City Engine, Phase 1 setup: Houston, the app's tiles, two house counts
+
+**Decisions (Sandil's answers):**
+- **Site.** The engine's town sits in Houston (29.76° N, Central time), from `config/dream_city.yaml`.
+  - It reuses the app's 20-tile layout from `config/city.yaml` (`homes_01` … `homes_20`, `homes_per_tile`).
+  - The Pygame app stays Berea for now. Showing Dream City in the app is decided in Phase 4.
+- **Config and solar code.** These wait for Sandil to commit the other session's finished work:
+  - an engine section goes in `config/city.yaml`;
+  - `roof_solar_model.py`'s code moves into `src/smart_grid/virtual_city_engine/rooftop_solar.py`, and the root file stays as a short re-export so the app and its tests run unchanged.
+- **Panel sizes per tile.** A seeded draw from a range in config, like the size factors.
+- **Two house counts, never mixed.**
+  - per-house kW = `houses_kw` ÷ 2,000: the dataset's count, fixed by how the data was built.
+  - town kW = per-house kW × the engine's homes, from the config.
+  - "Make it 1,000 houses" halves the town, not the dataset.
+- **Size factors.** Uniform between 0.8 and 1.2, seeded. Tile i's share is w_i = homes_i × s_i ÷ Σ(homes_j × s_j). The shares sum to 1, so the tiles always rebuild the town total.
+
+**Why:**
+- Houston's measured sunlight with Berea's sun angles would be physically wrong. At solar noon on 21 June the sun is 83.7° high in Houston but only 75.8° in Berea.
+- Reusing the app's tiles keeps tile ids the same, so Phase 4 can show each tile's live state.
+- Waiting for the commit avoids editing another session's uncommitted files.
+
+**Rejected:**
+- Wrapping the root `roof_solar_model.py` from inside the package. It breaks the 22 Nov rule that the engine never imports top-level files.
+- An explicit list of 20 panel sizes. It's harder to change when tiles change.

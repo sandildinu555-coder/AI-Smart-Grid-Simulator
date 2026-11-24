@@ -57,8 +57,9 @@ class RoofSolarModelTests(unittest.TestCase):
                 self.assertGreaterEqual(
                     result["ac_power_kw"], 0.0
                 )
+                # 14 panels x 349 VA Enphase IQ8A = 4.886 kW.
                 self.assertLessEqual(
-                    result["ac_power_kw"], 5.0
+                    result["ac_power_kw"], roof.ac_limit_kw
                 )
 
     def test_clouds_reduce_available_power(self):

@@ -6,7 +6,24 @@
 # power_kw: + pushes power INTO the grid, - draws power FROM it.
 # All power numbers are FAKE placeholders until the real models exist.
 
+# Where the town is. Berea, Kentucky (city centre). Elevation from the NOAA
+# "Berea College" weather station (USC00150619). US Eastern time, with
+# daylight saving, so clocks show EDT in summer and EST in winter.
+site:
+  name: Berea, Kentucky
+  latitude: 37.5687        # degrees north
+  longitude: -84.2963      # degrees east (west is negative)
+  elevation_m: 326
+  timezone: America/New_York
+
+# Where the simulation clock starts (local time). Summer solstice, just
+# before dawn: civil twilight begins 05:45 and the sun rises 06:16 EDT.
+simulation:
+  start: "2026-06-21 05:30"
+
 # 30 x 30 tiles: the city sits in the middle with 3 tiles of open land on every side.
+# Compass: +col points EAST, +row points SOUTH, so north is up-right on screen
+# and the sun rises over the right-hand side of the map.
 map:
   cols: 30
   rows: 30

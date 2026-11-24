@@ -37,6 +37,28 @@ def test_whole_map_fits_inside_the_world(view):
         assert 0 <= y <= view.world_height
 
 
+def test_city_draws_by_day_and_by_night(view):
+    import os
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    import pygame
+    from camera import Camera
+    from ui.lighting import Lighting
+
+    pygame.init()
+    view.label_font = pygame.font.Font(None, 18)
+    screen = pygame.Surface((800, 600))
+    camera = Camera(pygame.Rect(0, 0, 800, 600), view.world_width, view.world_height)
+
+    def mean_brightness(light):
+        view._cache_key = None
+        view.draw(screen, camera, light)
+        return float(pygame.surfarray.array3d(screen).mean())
+
+    day = mean_brightness(Lighting(55, 200, ghi=850, dni=780, dhi=140, local_hour=14))
+    night = mean_brightness(Lighting(-25, 330, ghi=0, dni=0, dhi=0, local_hour=22))
+    assert night < day / 2
+
+
 def test_trees_never_stand_on_roads_buildings_or_lines(view):
     blocked = set(view.city.road_tiles) | view._power_line_tiles()
     for building in view.city.buildings:

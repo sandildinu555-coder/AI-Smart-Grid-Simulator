@@ -1,10 +1,19 @@
+import numpy as np
 import pygame
 
 from camera import Camera
+from roof_solar_model import RooftopSolarFleet
 from simulation_clock import SimulationClock
+from smart_grid.astronomy import moon_state, sky_phase
 from smart_grid.city import HouseTile, load_city
-from solar_model import RooftopSolarModel
+from smart_grid.conditions import LiveWeather
+from smart_grid.site import load_site, load_start_time
+from smart_grid.weather import WeatherModel
 from ui.city_view import CityView
+from ui.control_panel import ControlPanel
+from ui.lighting import Lighting
+from ui.sky_panel import SkyPanel, draw_compass
+from ui.weather_fx import CloudShadows, Precipitation
 
 
 WINDOW_WIDTH = 1280
@@ -15,6 +24,7 @@ NOMINAL_FREQUENCY_HZ = 60.0
 DRAG_THRESHOLD = 5           # pixels a press must move before it counts as a drag
 ZOOM_PER_WHEEL_STEP = 1.15   # one scroll notch zooms 15%
 START_ZOOM_FACTOR = 1.35     # how far past "whole map" the app opens
+PV_UPDATE_SIM_SECONDS = 60   # recompute rooftop solar once per simulated minute
 
 BACKGROUND = (18, 28, 42)
 HEADER_COLOUR = (12, 20, 32)
@@ -76,8 +86,11 @@ def format_power(kw):
     return f"{kw:.0f} kW"
 
 
-def draw_inspector(screen, font, building, solar_reading):
-    panel = pygame.Rect(1070, 305, 180, 245)
+COMPASS_NAMES = {"south": "S", "west": "W", "east": "E"}
+
+
+def draw_inspector(screen, font, building, pv, fleet, summaries, tile_sun):
+    panel = pygame.Rect(1070, 255, 180, 300)
 
     pygame.draw.rect(
         screen, HEADER_COLOUR, panel, border_radius=8
@@ -85,14 +98,14 @@ def draw_inspector(screen, font, building, solar_reading):
 
     draw_text(
         screen, font, "INSPECTOR",
-        (1082, 320), ACCENT_COLOUR
+        (1082, 268), ACCENT_COLOUR
     )
 
     if building is None:
         draw_wrapped_text(
             screen, font,
             "Click a building to inspect it. Drag to move the city, scroll to zoom.",
-            (1082, 355), 155
+            (1082, 300), 155
         )
         return
 
@@ -106,23 +119,41 @@ def draw_inspector(screen, font, building, solar_reading):
     ]
 
     if isinstance(building, HouseTile):
-        pv_kw = solar_reading["per_home_ac_kw"] * building.homes
-        details.append(f"Homes: {building.homes}")
-        details.append(f"PV now: {format_power(pv_kw)}")
+        # Real rooftop solar from roof_solar_model.py, for this tile's 100 homes.
+        if building.id not in summaries:
+            summaries[building.id] = fleet.tile_summary(building.id)
+        summary = summaries[building.id]
 
-    details.append(f"Tile: {building.col}, {building.row}")
+        pv_kw = pv.tile_ac_kw[building.id]
+        top_panel, top_share = summary["panels"][0]
+        roofs = ", ".join(f"{share * 100:.0f}% {COMPASS_NAMES.get(name, name)}"
+                          for name, share in summary["orientation"])
+        sun = tile_sun.get(building.id, 1.0)
+        overhead = "sunny" if sun > 0.7 else "cloud shadow" if sun < 0.3 else "cloud edge"
 
-    y = 355
+        details += [
+            f"Homes: {building.homes}",
+            f"Solar now: {format_power(pv_kw)}",
+            f"Per home: {pv_kw / building.homes:.2f} kW",
+            f"Panel temp: {pv.tile_cell_temp_c[building.id]:.0f} C",
+            f"Sky above: {overhead}",
+            f"Panels: {top_share * 100:.0f}% {top_panel.brand} {top_panel.model.split()[0]}",
+            f"Roofs: {roofs}",
+        ]
+    else:
+        details.append(f"Tile: {building.col}, {building.row}")
+
+    y = 300
 
     for message in details:
         y = draw_wrapped_text(
             screen, font, message, (1082, y), 155
         )
-        y += 5
+        y += 2
 
 
-def draw_grid_summary(screen, font, balance, total_homes):
-    """Supply, demand and the mismatch dP = sum of every building's power_kw."""
+def draw_grid_summary(screen, font, balance, pv, total_homes):
+    """Supply, demand and the mismatch dP (still fake), plus real rooftop solar."""
     panel = pygame.Rect(1070, 565, 180, 145)
 
     pygame.draw.rect(
@@ -131,19 +162,19 @@ def draw_grid_summary(screen, font, balance, total_homes):
 
     draw_text(
         screen, font, "GRID (FAKE DATA)",
-        (1082, 578), SOLAR_COLOUR
+        (1082, 574), SOLAR_COLOUR
     )
 
     draw_text(
         screen, font,
         f"Supply: {format_power(balance['supply_kw'])}",
-        (1082, 605)
+        (1082, 598)
     )
 
     draw_text(
         screen, font,
         f"Demand: {format_power(balance['demand_kw'])}",
-        (1082, 630)
+        (1082, 620)
     )
 
     delta = balance["delta_kw"]
@@ -152,13 +183,19 @@ def draw_grid_summary(screen, font, balance, total_homes):
     draw_text(
         screen, font,
         f"dP: {'+' if delta >= 0 else ''}{format_power(delta)}",
-        (1082, 655), delta_colour
+        (1082, 642), delta_colour
+    )
+
+    draw_text(
+        screen, font,
+        f"Rooftop solar: {format_power(pv.total_ac_kw)}",
+        (1082, 664), SOLAR_COLOUR
     )
 
     draw_text(
         screen, font,
         f"Homes: {total_homes:,}",
-        (1082, 680), MUTED_COLOUR
+        (1082, 686), MUTED_COLOUR
     )
 
 
@@ -171,15 +208,24 @@ def main():
     pygame.display.set_caption("Smart Grid City — US Grid")
 
     frame_clock = pygame.time.Clock()
-    simulation_clock = SimulationClock()
+
+    # Where and when: Berea, Kentucky, on a real calendar (config/city.yaml).
+    site = load_site()
+    simulation_clock = SimulationClock(load_start_time(), site.timezone)
 
     # The city comes from config/city.yaml; the view only draws it.
     city = load_city()
 
-    solar_model = RooftopSolarModel(
-        home_count=city.total_homes
-    )
-    cloud_cover_percent = 0.0
+    # Real sky, live weather (the Control Panel sliders) and real rooftop
+    # solar. All engine side: no Pygame in these.
+    weather = WeatherModel(site)
+    live = LiveWeather(weather)
+    fleet = RooftopSolarFleet.from_city(city)
+    tile_summaries = {}
+    tile_centres = np.array([tile.center for tile in city.house_tiles])
+    tile_sun = {}
+    pv = None
+    pv_key = None
 
     title_font = pygame.font.Font(None, 36)
     font = pygame.font.Font(None, 28)
@@ -187,33 +233,50 @@ def main():
     map_font = pygame.font.Font(None, 18)
 
     city_view = CityView(city, map_font)
+    sky_panel = SkyPanel(font, map_font)
+    control_panel = ControlPanel(font, small_font, map_font)
+    cloud_shadows = CloudShadows()
+    precipitation = Precipitation()
+    sun_paths = {}
 
-    # Navigation
-    city_button = pygame.Rect(520, 20, 140, 44)
-    graphs_button = pygame.Rect(675, 20, 140, 44)
+    # Navigation tabs
+    city_button = pygame.Rect(300, 20, 120, 44)
+    graphs_button = pygame.Rect(430, 20, 130, 44)
+    control_tab_button = pygame.Rect(570, 20, 200, 44)
 
     # Map and toolbar
     content_rectangle = pygame.Rect(20, 100, 1240, 630)
     map_viewport = pygame.Rect(30, 110, 1025, 600)
+    control_viewport = pygame.Rect(30, 110, 690, 600)     # smaller map on the Control Panel tab
 
     zoom_out_button = pygame.Rect(1080, 110, 70, 44)
     zoom_in_button = pygame.Rect(1170, 110, 70, 44)
     controls_button = pygame.Rect(1080, 170, 160, 44)
 
-    # Controls popup
+    # Controls popup (City tab): quick time controls
     controls_panel = pygame.Rect(890, 235, 350, 470)
     close_controls_button = pygame.Rect(1190, 250, 35, 35)
 
-    pause_button = pygame.Rect(910, 330, 300, 42)
-    slower_button = pygame.Rect(910, 395, 65, 42)
-    faster_button = pygame.Rect(1145, 395, 65, 42)
-    reset_time_button = pygame.Rect(910, 465, 300, 42)
+    month_back_button = pygame.Rect(910, 318, 70, 36)
+    day_back_button = pygame.Rect(985, 318, 70, 36)
+    day_forward_button = pygame.Rect(1060, 318, 70, 36)
+    month_forward_button = pygame.Rect(1135, 318, 75, 36)
 
-    cloud_less_button = pygame.Rect(910, 555, 65, 42)
-    cloud_more_button = pygame.Rect(1145, 555, 65, 42)
+    pause_button = pygame.Rect(910, 364, 300, 40)
+    slower_button = pygame.Rect(910, 414, 65, 40)
+    faster_button = pygame.Rect(1145, 414, 65, 40)
+    reset_time_button = pygame.Rect(910, 464, 300, 40)
+
+    cloud_less_button = pygame.Rect(910, 536, 65, 40)
+    cloud_more_button = pygame.Rect(1145, 536, 65, 40)
 
     camera = Camera(
         map_viewport,
+        city_view.world_width,
+        city_view.world_height,
+    )
+    control_camera = Camera(
+        control_viewport,
         city_view.world_width,
         city_view.world_height,
     )
@@ -221,6 +284,7 @@ def main():
     # Open zoomed in on the middle, so the city (not the empty land
     # around it) fills the window. Home still shows the whole map.
     camera.zoom_at(START_ZOOM_FACTOR, map_viewport.center)
+    control_camera.zoom_at(1.15, control_viewport.center)
 
     current_view = "city"
     selected_building = None
@@ -236,8 +300,13 @@ def main():
     press_position = (0, 0)   # where the button went down
     last_drag_position = (0, 0)
 
+    def active_camera():
+        return control_camera if current_view == "control" else camera
+
     def over_map(position):
         """True if a window point is on the map and not under the controls popup."""
+        if current_view == "control":
+            return control_viewport.collidepoint(position)
         return (
             current_view == "city"
             and map_viewport.collidepoint(position)
@@ -257,6 +326,11 @@ def main():
         drag_button = None
         set_cursor(pygame.SYSTEM_CURSOR_ARROW)
 
+    def change_cloud(step):
+        """The City tab's quick cloud buttons set the same slider as the Control Panel."""
+        current = live.controls.cloud if live.controls.cloud is not None else 0.0
+        live.controls.set("cloud", current + step)
+
     while running:
         real_seconds = frame_clock.tick(FPS) / 1000.0
 
@@ -267,8 +341,13 @@ def main():
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
+                continue
 
-            elif event.type == pygame.WINDOWFOCUSLOST:
+            # The Control Panel's own buttons and sliders come first.
+            if current_view == "control" and control_panel.handle_event(event, simulation_clock, live):
+                continue
+
+            if event.type == pygame.WINDOWFOCUSLOST:
                 stop_dragging()
 
             elif event.type == pygame.KEYDOWN:
@@ -280,15 +359,15 @@ def main():
 
                 elif (
                     event.key == pygame.K_HOME
-                    and current_view == "city"
+                    and current_view in ("city", "control")
                 ):
-                    camera.fit_map()
+                    active_camera().fit_map()
 
             elif event.type == pygame.MOUSEBUTTONUP:
                 if dragging and event.button == drag_button:
                     # Left press that never turned into a drag = a click: select.
                     if event.button == 1 and not drag_moved:
-                        world_position = camera.screen_to_world(event.pos)
+                        world_position = active_camera().screen_to_world(event.pos)
                         selected_building = city_view.building_at(
                             world_position
                         )
@@ -310,7 +389,21 @@ def main():
                     last_drag_position = event.pos
 
                 elif event.button == 1:
-                    if (
+                    if city_button.collidepoint(event.pos):
+                        current_view = "city"
+
+                    elif graphs_button.collidepoint(event.pos):
+                        current_view = "graphs"
+                        controls_open = False
+
+                    elif control_tab_button.collidepoint(event.pos):
+                        current_view = "control"
+                        controls_open = False
+
+                    elif current_view != "city":
+                        pass
+
+                    elif (
                         controls_open
                         and close_controls_button.collidepoint(event.pos)
                     ):
@@ -318,6 +411,30 @@ def main():
 
                     elif controls_button.collidepoint(event.pos):
                         controls_open = not controls_open
+
+                    elif (
+                        controls_open
+                        and month_back_button.collidepoint(event.pos)
+                    ):
+                        simulation_clock.shift_months(-1)
+
+                    elif (
+                        controls_open
+                        and day_back_button.collidepoint(event.pos)
+                    ):
+                        simulation_clock.shift_days(-1)
+
+                    elif (
+                        controls_open
+                        and day_forward_button.collidepoint(event.pos)
+                    ):
+                        simulation_clock.shift_days(1)
+
+                    elif (
+                        controls_open
+                        and month_forward_button.collidepoint(event.pos)
+                    ):
+                        simulation_clock.shift_months(1)
 
                     elif (
                         controls_open
@@ -347,42 +464,22 @@ def main():
                         controls_open
                         and cloud_less_button.collidepoint(event.pos)
                     ):
-                        cloud_cover_percent = max(
-                            0.0,
-                            cloud_cover_percent - 10.0,
-                        )
+                        change_cloud(-10)
 
                     elif (
                         controls_open
                         and cloud_more_button.collidepoint(event.pos)
                     ):
-                        cloud_cover_percent = min(
-                            100.0,
-                            cloud_cover_percent + 10.0,
-                        )
+                        change_cloud(10)
 
                     elif (
-                        controls_open
-                        and controls_panel.collidepoint(event.pos)
-                    ):
-                        pass
-
-                    elif city_button.collidepoint(event.pos):
-                        current_view = "city"
-
-                    elif graphs_button.collidepoint(event.pos):
-                        current_view = "graphs"
-
-                    elif (
-                        current_view == "city"
-                        and not controls_open
+                        not controls_open
                         and zoom_in_button.collidepoint(event.pos)
                     ):
                         camera.zoom_at(1.2, map_viewport.center)
 
                     elif (
-                        current_view == "city"
-                        and not controls_open
+                        not controls_open
                         and zoom_out_button.collidepoint(event.pos)
                     ):
                         camera.zoom_at(1 / 1.2, map_viewport.center)
@@ -400,7 +497,7 @@ def main():
                     if drag_moved:
                         # Move the map by how far the mouse moved since last time,
                         # so the city sticks to the cursor like paper on a desk.
-                        camera.pan((
+                        active_camera().pan((
                             event.pos[0] - last_drag_position[0],
                             event.pos[1] - last_drag_position[1],
                         ))
@@ -411,25 +508,70 @@ def main():
 
                 if over_map(mouse_position):
                     # Zoom toward the point under the cursor.
-                    camera.zoom_at(
+                    active_camera().zoom_at(
                         ZOOM_PER_WHEEL_STEP ** event.y,
                         mouse_position,
                     )
 
         # ------------------------------------------
-        # Update time and calculate available solar
+        # Update time, the weather and rooftop solar
         # ------------------------------------------
 
         simulation_clock.update(real_seconds)
+        now_utc = simulation_clock.now_utc
 
-        hour = (
-            simulation_clock.total_seconds / 3600.0
-        ) % 24
+        # The weather right now: Berea's sky plus the Control Panel sliders.
+        conditions = live.step(now_utc)
+        moon = moon_state(now_utc, site)
 
-        solar_reading = solar_model.calculate(
-            hour=hour,
-            cloud_cover_percent=cloud_cover_percent,
+        # Passing clouds: which house tiles are in a cloud's shadow.
+        partly_cloudy = 0.0 < conditions.cloud_fraction < 1.0 and conditions.dni_sun > 0
+        if partly_cloudy:
+            beam = 1.0 - live.shade(tile_centres[:, 0], tile_centres[:, 1], conditions)
+        else:
+            beam = np.full(len(tile_centres), 0.0 if conditions.cloud_fraction >= 1.0 else 1.0)
+        tile_sun = dict(zip(fleet.tile_ids, beam.tolist()))
+
+        # Rooftop solar for all 2,000 homes (~2 ms): every frame while cloud
+        # shadows move, otherwise once per simulated minute or on any change.
+        key = (
+            None if partly_cloudy else int(now_utc.timestamp() // PV_UPDATE_SIM_SECONDS),
+            tuple(getattr(live.controls, name) for name in ("cloud", "rain", "wind", "temperature")),
+            round(conditions.panel_snow, 2), round(conditions.soiling, 3), round(conditions.albedo, 2),
         )
+        if partly_cloudy or key != pv_key:
+            pv = fleet.update(conditions, tile_beam=beam if partly_cloudy else None)
+            pv_key = key
+
+        # Light the city as a sunny spot; on a partly cloudy day the moving
+        # cloud shadows are drawn over it (ui/weather_fx.py).
+        if partly_cloudy:
+            cos_z = max(np.cos(np.radians(conditions.sun.apparent_zenith)), 0.0)
+            surface_dni = conditions.dni_sun
+            surface_ghi = conditions.dhi + surface_dni * cos_z
+        else:
+            surface_dni, surface_ghi = conditions.dni, conditions.ghi
+
+        lighting = Lighting(
+            sun_elevation=conditions.sun.elevation,
+            sun_azimuth=conditions.sun.azimuth,
+            ghi=surface_ghi,
+            dni=surface_dni,
+            dhi=conditions.dhi,
+            mean_ghi=conditions.ghi,
+            moon_elevation=moon.elevation,
+            moon_illumination=moon.illumination,
+            local_hour=simulation_clock.hour,
+            cloud_fraction=conditions.cloud_fraction,
+            snow_cover=conditions.ground_snow_cover,
+            panel_snow=conditions.panel_snow,
+            wetness=conditions.wetness,
+            storm=min(1.0, conditions.precip_mm_h / 15.0),
+        )
+
+        today = conditions.local.date()
+        if today not in sun_paths:
+            sun_paths = {today: weather.day(today)[0].path(step_minutes=10)}
 
         # ------------------------------------------
         # Header and background
@@ -448,21 +590,15 @@ def main():
             "SMART GRID CITY", (25, 27)
         )
 
-        draw_button(
-            screen, font, city_button,
-            "CITY", current_view == "city"
-        )
-
-        draw_button(
-            screen, font, graphs_button,
-            "GRAPHS", current_view == "graphs"
-        )
+        draw_button(screen, font, city_button, "CITY", current_view == "city")
+        draw_button(screen, font, graphs_button, "GRAPHS", current_view == "graphs")
+        draw_button(screen, font, control_tab_button, "CONTROL PANEL", current_view == "control")
 
         draw_text(
             screen, font,
-            f"Day {simulation_clock.day}"
-            f"  |  {simulation_clock.time_text}",
-            (925, 18)
+            f"{simulation_clock.date_text}  |  "
+            f"{simulation_clock.time_text} {simulation_clock.zone_text}",
+            (848, 18)
         )
 
         status = (
@@ -473,8 +609,11 @@ def main():
 
         draw_text(
             screen, small_font,
-            f"{status}  |  {simulation_clock.speed}x",
-            (925, 50), MUTED_COLOUR
+            f"{status}  |  {simulation_clock.speed}x  |  "
+            f"{sky_phase(conditions.sun.elevation)}  |  "
+            f"{conditions.air_temperature_c:.0f} °C, "
+            f"{conditions.precip_name if conditions.precip_mm_h >= 0.05 else conditions.cloud_name}",
+            (848, 50), MUTED_COLOUR
         )
 
         pygame.draw.rect(
@@ -488,11 +627,34 @@ def main():
         # Current view
         # ------------------------------------------
 
-        if current_view == "city":
+        if current_view in ("city", "control"):
+            view_camera = active_camera()
             city_view.draw(
                 screen,
-                camera,
+                view_camera,
+                lighting,
                 selected_building,
+            )
+
+            # Moving weather on top of the (cached) city picture.
+            cloud_shadows.draw(screen, view_camera, city_view, live, conditions)
+            precipitation.draw(screen, view_camera, conditions, real_seconds, simulation_clock.paused)
+
+            draw_compass(
+                screen,
+                (view_camera.viewport.right - 52, view_camera.viewport.bottom - 50),
+                map_font,
+            )
+
+        if current_view == "city":
+            # Sky panel (bottom-left) over the map.
+            sky_panel.draw(
+                screen,
+                (map_viewport.x + 10, map_viewport.bottom - 218),
+                conditions,
+                moon,
+                sun_paths[today],
+                "Berea, KY",
             )
 
             draw_button(
@@ -506,28 +668,34 @@ def main():
             draw_text(
                 screen, small_font,
                 f"Zoom: {camera.zoom:.2f}x",
-                (1080, 230), MUTED_COLOUR
-            )
-
-            draw_text(
-                screen, small_font,
-                "Home: Fit map",
-                (1080, 260), MUTED_COLOUR
+                (1080, 226), MUTED_COLOUR
             )
 
             draw_inspector(
                 screen,
                 small_font,
                 selected_building,
-                solar_reading,
+                pv,
+                fleet,
+                tile_summaries,
+                tile_sun,
             )
 
             draw_grid_summary(
                 screen,
                 small_font,
                 city.balance_kw(),
+                pv,
                 city.total_homes,
             )
+
+            draw_button(
+                screen, font, controls_button,
+                "CONTROLS", controls_open
+            )
+
+        elif current_view == "control":
+            control_panel.draw(screen, simulation_clock, live, conditions, pv, fleet)
 
         else:
             draw_text(
@@ -536,16 +704,11 @@ def main():
                 (45, 125)
             )
 
-        draw_button(
-            screen, font, controls_button,
-            "CONTROLS", controls_open
-        )
-
         # ------------------------------------------
-        # Controls popup
+        # Controls popup (City tab)
         # ------------------------------------------
 
-        if controls_open:
+        if controls_open and current_view == "city":
             pygame.draw.rect(
                 screen,
                 PANEL_COLOUR,
@@ -563,7 +726,7 @@ def main():
 
             draw_text(
                 screen, font,
-                "SCENARIO CONTROLS", (910, 260)
+                "QUICK CONTROLS", (910, 256)
             )
 
             draw_button(
@@ -573,9 +736,15 @@ def main():
 
             draw_text(
                 screen, small_font,
-                f"Time: {simulation_clock.time_text}",
-                (910, 300)
+                f"{simulation_clock.date_text}   "
+                f"{simulation_clock.time_text} {simulation_clock.zone_text}",
+                (910, 292)
             )
+
+            draw_button(screen, small_font, month_back_button, "-1 MO")
+            draw_button(screen, small_font, day_back_button, "-1 DAY")
+            draw_button(screen, small_font, day_forward_button, "+1 DAY")
+            draw_button(screen, small_font, month_forward_button, "+1 MO")
 
             draw_button(
                 screen, font, pause_button,
@@ -593,7 +762,7 @@ def main():
             draw_centered_text(
                 screen, font,
                 f"{simulation_clock.speed}x speed",
-                (1060, 416)
+                (1060, 434)
             )
 
             draw_button(
@@ -603,7 +772,7 @@ def main():
 
             draw_text(
                 screen, small_font,
-                "Cloud cover", (910, 525)
+                "Cloud cover (all weather: CONTROL PANEL tab)", (910, 514)
             )
 
             draw_button(
@@ -614,24 +783,41 @@ def main():
                 screen, font, cloud_more_button, "+"
             )
 
+            cloud_label = ("AUTO" if live.controls.cloud is None
+                           else f"{live.controls.cloud:.0f}%")
             draw_centered_text(
                 screen, font,
-                f"{cloud_cover_percent:.0f}%",
-                (1060, 576)
+                cloud_label,
+                (1060, 556)
             )
 
             draw_text(
                 screen, small_font,
-                f"PV available: "
-                f"{solar_reading['ac_power_kw'] / 1000:.3f} MW",
-                (910, 625), SOLAR_COLOUR
+                f"Rooftop solar: {pv.total_ac_kw / 1000:.2f} MW "
+                f"of {fleet.dc_capacity_kw / 1000:.1f} MW panels",
+                (910, 590), SOLAR_COLOUR
             )
 
             draw_text(
                 screen, small_font,
-                f"Irradiance: "
-                f"{solar_reading['irradiance_w_m2']:.0f} W/m2",
-                (910, 655), MUTED_COLOUR
+                f"Sunlight: {conditions.ghi:.0f} W/m2 "
+                f"(clear sky {conditions.ghi_clear:.0f})",
+                (910, 614), MUTED_COLOUR
+            )
+
+            draw_text(
+                screen, small_font,
+                f"Air {conditions.air_temperature_c:.1f} C, "
+                f"wind {conditions.wind_speed_m_s:.1f} m/s",
+                (910, 638), MUTED_COLOUR
+            )
+
+            events = conditions.events
+            draw_text(
+                screen, small_font,
+                f"Sunrise {events.sunrise:%H:%M}, sunset {events.sunset:%H:%M} "
+                f"({events.day_length_hours:.1f} h)",
+                (910, 662), MUTED_COLOUR
             )
 
         # ------------------------------------------

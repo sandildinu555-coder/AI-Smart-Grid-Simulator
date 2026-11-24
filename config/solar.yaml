@@ -1,0 +1,203 @@
+# Rooftop solar on the town's 2,000 homes: real products, real US statistics.
+#
+# Every number has a source. Where a number is our own modelling choice
+# (not measured data), it says "assumption" and why.
+
+# ----------------------------------------------------------------------------
+# Solar panels (module datasheets)
+# ----------------------------------------------------------------------------
+# pmax_w           power at Standard Test Conditions (1000 W/m2, 25 C cells)
+# efficiency       sunlight -> electricity at STC
+# gamma_pmax       power change per degree C of cell temperature (negative = loses power when hot)
+# noct_c           cell temperature at 800 W/m2, 20 C air, 1 m/s wind (NMOT or NOCT on the sheet)
+# low_light_200    efficiency at 200 W/m2 relative to STC (1.0 = no loss)
+# lid              one-off light-induced degradation in the first months
+panels:
+  rec_alpha_pure_r_430:
+    brand: REC
+    model: Alpha Pure-R 430
+    technology: n-type heterojunction (HJT), 80 half-cut cells
+    pmax_w: 430
+    efficiency: 0.223
+    gamma_pmax: -0.0024
+    noct_c: 44
+    low_light_200: 0.98      # read from the datasheet's low-light curve (about +/-1%)
+    lid: 0.005               # assumption: n-type cells show almost no LID
+    source: REC Alpha Pure-R datasheet, REF PM-DS-12-06 Rev D (2025), recgroup.com
+
+  qcells_qtron_blk_mg2plus_430:
+    brand: Qcells
+    model: Q.TRON BLK M-G2+ 430
+    technology: n-type TOPCon, 108 half-cut cells
+    pmax_w: 430
+    efficiency: 0.220
+    gamma_pmax: -0.0030
+    noct_c: 43
+    low_light_200: 0.97      # assumption: typical crystalline-silicon value
+    lid: 0.005               # assumption: n-type cells show almost no LID
+    source: Qcells Q.TRON BLK M-G2+ datasheet values (gamma -0.30 %/K, NMOT 43 +/- 3 C)
+
+  jinko_tiger_neo_435:
+    brand: JinkoSolar
+    model: Tiger Neo JKM435N-54HL4R-B
+    technology: n-type TOPCon, 108 half-cut cells
+    pmax_w: 435
+    efficiency: 0.2177
+    gamma_pmax: -0.0029
+    noct_c: 45
+    low_light_200: 0.97      # assumption: typical crystalline-silicon value
+    lid: 0.005               # assumption: n-type cells show almost no LID
+    source: JinkoSolar JKM425-445N-54HL4R-B datasheet (gamma -0.29 %/C, NOCT 45 +/- 2 C)
+
+  qcells_qpeak_duo_400:
+    brand: Qcells
+    model: Q.PEAK DUO BLK ML-G10+ 400
+    technology: p-type mono PERC, 132 half-cut cells (older homes)
+    pmax_w: 400
+    efficiency: 0.204
+    gamma_pmax: -0.0034
+    noct_c: 43
+    low_light_200: 0.97      # assumption: typical crystalline-silicon value
+    lid: 0.015               # PVWatts default light-induced degradation (p-type)
+    source: Qcells Q.PEAK DUO BLK ML-G10+ listing (20.4 %, gamma -0.34 %/K, NMOT 43 C)
+
+# ----------------------------------------------------------------------------
+# Inverters (DC from the panels -> AC for the house and the grid)
+# ----------------------------------------------------------------------------
+# kind: micro   one small inverter under every panel; ac_w is per panel
+# kind: string  one inverter per house (with optimizers per panel); ac_w is per house
+# efficiency: CEC weighted efficiency (for string: inverter x optimizer)
+inverters:
+  enphase_iq8a:
+    name: Enphase IQ8A microinverter
+    kind: micro
+    ac_w: 349
+    efficiency: 0.970
+    source: Enphase IQ8 Series datasheet rev 2.0 (Dec 2024) - 349 VA, CEC 97.0 %
+
+  enphase_iq8m:
+    name: Enphase IQ8M microinverter
+    kind: micro
+    ac_w: 325
+    efficiency: 0.975
+    source: Enphase IQ8 Series datasheet rev 2.0 (Dec 2024) - 325 VA, CEC 97.5 %
+
+  solaredge_se6000h_s440:
+    name: SolarEdge SE6000H-US + S440 optimizers
+    kind: string
+    ac_w: 6000
+    efficiency: 0.976        # 0.99 inverter (CEC @ 240 V) x 0.986 optimizer (weighted)
+    source: SolarEdge SE6000H-US datasheet (CEC 99 %) and S-Series S440 datasheet (98.6 %)
+
+# Which microinverter goes with which panel (the installer's pairing).
+micro_pairing:
+  rec_alpha_pure_r_430: enphase_iq8a
+  qcells_qtron_blk_mg2plus_430: enphase_iq8a
+  jinko_tiger_neo_435: enphase_iq8a
+  qcells_qpeak_duo_400: enphase_iq8m
+
+string_inverter: solaredge_se6000h_s440
+
+# ----------------------------------------------------------------------------
+# The town's mix of systems
+# ----------------------------------------------------------------------------
+fleet:
+  seed: 2026                 # same seed = same town every run
+
+  # System size per home. CLAUDE.md city spec: 6 kW. (US median was 7.2 kW
+  # in 2024, LBNL Tracking the Sun / Distributed Solar 2025 Data Update.)
+  target_dc_kw_per_home: 6.0
+
+  # Share of homes using each panel. Assumption informed by EnergySage's
+  # marketplace (H1 2025): REC was on 43 % of quotes and Qcells 12 %, with
+  # TOPCon brands such as Jinko making up much of the rest; homes built
+  # before ~2023 mostly got p-type PERC panels.
+  panel_shares:
+    rec_alpha_pure_r_430: 0.40
+    qcells_qtron_blk_mg2plus_430: 0.20
+    jinko_tiger_neo_435: 0.20
+    qcells_qpeak_duo_400: 0.20
+
+  # Microinverters were in 56 % of US residential systems installed in 2024;
+  # nearly all the rest use a string inverter with per-panel optimizers
+  # (LBNL Tracking the Sun: module-level electronics in 93 % of 2023 systems).
+  microinverter_share: 0.56
+
+  # Which way roofs face. LBNL Tracking the Sun 2024 edition (2023 installs):
+  # 56 % face south (180 +/- 45 deg), 23 % west, most of the rest east.
+  # Azimuth: degrees clockwise from north (90 east, 180 south, 270 west).
+  orientation:
+    south: {share: 0.56, azimuth: [135, 225]}
+    west:  {share: 0.23, azimuth: [225, 315]}
+    east:  {share: 0.21, azimuth: [45, 135]}
+
+  # Roof pitch = panel tilt (US home panels sit flush on the roof).
+  # Assumption: common US roof pitches 4/12 .. 8/12, inside the 18-34 deg range
+  # residential roofs usually have (EnergySage; Sunrun: 4/12-9/12).
+  tilt_shares:
+    18.4: 0.15     # 4/12
+    22.6: 0.20     # 5/12
+    26.6: 0.30     # 6/12
+    30.3: 0.20     # 7/12
+    33.7: 0.15     # 8/12
+
+  # When the panels went up (assumption): PERC homes 2019-2022, newer n-type
+  # panels 2023-2025. Age drives degradation.
+  install_years:
+    p-type: [2019, 2022]
+    n-type: [2023, 2025]
+
+# ----------------------------------------------------------------------------
+# Losses and physics settings
+# ----------------------------------------------------------------------------
+losses_percent:
+  # PVWatts default system losses (NREL), minus "availability" (downtime is an
+  # event, not a constant), "LID" (set per panel above) and "age" (below).
+  soiling: 2.0
+  shading: 3.0
+  snow: 0.0              # snow will come from the weather model later
+  mismatch: 2.0
+  wiring: 2.0
+  connections: 0.5
+  nameplate_rating: 1.0
+
+# Dirt on the panels changes over time (Kimber et al. 2006, as in NREL SAM
+# and pvlib.soiling.kimber): a day with more than 6 mm of rain washes them
+# clean; the wet ground then keeps them clean for 14 days; after that dirt
+# builds up by 0.15 % per day. We cap it at the PVWatts typical 2 % above,
+# because Kentucky rains often (the 0.3 Kimber cap is for dry California).
+soiling_model:
+  cleaning_rain_mm: 6.0
+  grace_days: 14
+  loss_per_day: 0.0015
+
+# Snow on the panels (NREL model: Marion et al. 2013, Solar Energy 97:112,
+# as in pvlib.snow.coverage_nrel). Snowfall faster than 1 cm/h buries the
+# panels; snow slides off when air temperature > -(sunlight on panel)/80,
+# by 0.197 x sin(tilt) of the panel height per hour; all of it slides off
+# once less than 1 cm of snow is left on the ground.
+snow_model:
+  bury_above_cm_per_h: 1.0
+  slide_coefficient: -80.0
+  slide_per_hour: 0.197
+  min_ground_depth_cm: 1.0
+
+# Field degradation of panels, per year. NREL module studies (Jordan et al.)
+# report medians of 0.5-0.6 %/yr; the 2022 NREL PV Fleet study found
+# 0.48 %/yr in cooler climates. 0.5 %/yr for a temperate Kentucky town.
+degradation_per_year: 0.005
+
+# Cell temperature (SAM NOCT model, NREL):
+thermal:
+  mount_standoff_in: 3.0          # assumption: rails hold panels ~3 in above shingles
+  array_height_stories: 1
+  transmittance_absorptance: 0.9
+
+# Glass reflection at steep sun angles (PVWatts "physical" model, plain glass).
+reflection:
+  n: 1.526
+  K: 4.0
+  L: 0.002
+
+# Ground reflectance (grass) for light bouncing onto tilted panels.
+albedo: 0.2
