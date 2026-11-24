@@ -51,6 +51,15 @@ class SkyPanel:
             self._text_cache[key] = surface
         return surface
 
+    @staticmethod
+    def _fit(message, font, room):
+        """The message, cut short with '...' until it fits in `room` pixels."""
+        if font.size(message)[0] <= room:
+            return message
+        while len(message) > 1 and font.size(message + "...")[0] > room:
+            message = message[:-1]
+        return message.rstrip(" ,") + "..."
+
     # ------------------------------------------------------------------
 
     def draw(self, screen, top_left, weather, moon, sun_path, place):
@@ -64,9 +73,14 @@ class SkyPanel:
 
         sun = weather.sun
         phase = sky_phase(sun.elevation)
-        screen.blit(self._text(f"SKY  {place}", self.font, TEXT), (x0 + 12, y0 + 8))
+        title = self._text("SKY", self.font, TEXT)
+        screen.blit(title, (x0 + 12, y0 + 8))
         label = self._text(phase, self.small_font, SUN if sun.elevation > -0.833 else MUTED)
         screen.blit(label, (x0 + width - 12 - label.get_width(), y0 + 10))
+        # The place between them, in the small font, shortened if it would touch the phase label.
+        place_x = x0 + 12 + title.get_width() + 8
+        room = (x0 + width - 12 - label.get_width() - 10) - place_x
+        screen.blit(self._text(self._fit(place, self.small_font, room), self.small_font, MUTED), (place_x, y0 + 12))
 
         # --- The sky strip -------------------------------------------------
         chart = pygame.Rect(x0 + 14, y0 + 32, width - 28, CHART_ABOVE + CHART_BELOW)
