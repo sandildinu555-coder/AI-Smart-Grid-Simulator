@@ -899,3 +899,57 @@ The mean steps up every year with the data center's New Year growth (10 → 15 �
 **Flags:**
 - **The backtest holds one New Year.** It caught the trap, but one step is one example.
 - **The backtest doubles the training time:** the whole contest now takes about 7 minutes.
+
+## 2026-11-25 · Grid brain, stage 3: the equipment (world side)
+
+**Why:** the brain needs equipment that behaves like the real thing:
+- a reactor that can't do everything at once;
+- storage with hard limits;
+- a frequency that moves with the physics.
+
+The brain may only request; the equipment decides what is possible.
+
+**What:**
+- **`config/grid.yaml`:** every datasheet number, each marked ASSUMPTION where it isn't from the brief.
+- **`grid_assets/`:**
+  - `nuclear_plant`, `battery`, `flywheels`, `grid_frequency` and `breakers`;
+  - `grid` wires them together, one 0.1 s sub-step at a time.
+- **`core/grid_interface.py`:** the only things that cross the wall, `MeterReading`, `GridStatus` and `Command`.
+- **`scripts/size_grid.py`:** sizes everything from the data.
+- **Tests:** 44 in `tests/grid_assets/` and `tests/core/test_grid_interface.py`.
+
+**Sizes (`python scripts/size_grid.py`):**
+
+| Equipment | Size | From |
+| --- | --- | --- |
+| Reactor | **40.6 MW** (floor 20.3 MW) | the 2024 peak, 35.26 MW with zero solar, × 1.15 |
+| Reactor, before LIVE 2026 | 56.3 MW: add a ~16 MW module | the LSTM's 2026 peak of 48.9 MW with 30 MW of servers. A 56 MW plant now would sit above the 2024 need in 87 % of hours |
+| Battery | **3 MW / 3 MWh** | the 99th percentile of the 2024 hourly under-forecast (2.86 MW), plus one hour at that power |
+| Flywheels | **24 MW** (4 lead + 10 + 10 reserve) | the biggest credible sudden change that is not a reactor trip: the data center falling to 10 %, 23.0 MW in 2024 (35.1 MW in 2026) |
+| Reactor trip | up to 33.8 MW lost | minus the 24 MW of flywheels leaves 9.8 MW that must leave in the same instant |
+
+**Choices and reasons (the physics):**
+- **The equipment moves in 0.1 s sub-steps, and the brain decides every 1 s.** When inertia is low the frequency takes even smaller steps. An explicit swing step is stable only while dt < 4H / (D + K); after a reactor trip H is 0.3 s, so a 0.1 s step becomes about 20 small ones.
+- **Every flywheel bank has its own fast controller,** like a turbine governor. It applies droop beyond a deadband: 0.02 Hz for the lead bank, 0.2 Hz for the reserves. The lead bank also adds 2 s of synthetic inertia, solved together with the swing equation. The brain sets each bank's setpoint every second on top.
+  - **WHY:** losing 5 MW drops the frequency about 0.6 Hz/s, so the first second can't wait for the brain.
+- **The reactor model:**
+  - a ramp of 5 %/min between 50 % and 100 %;
+  - a quick 10 % step, which is a loan from stored steam that shrinks as the reactor catches up;
+  - steam bypass for fast cuts, whose wasted steam is counted;
+  - a trip that lasts.
+- **The turbine has its own over-speed governor:** 5 % droop, downward only. Every turbine protects itself from over-speed, and raising output stays the brain's request.
+  - It is what keeps the data center falling to 10 % inside the safe band: the test shows a peak of 60.39 Hz.
+- **Storage alone can't hold a reactor trip.** The brain must arm a remedial action scheme (`Command.arm_on_reactor_trip`), and protection executes it in the same instant: the data center moves to its own generators, and its UPS bridges the start.
+  - Without the scheme, a trip at the peak drops the frequency below the 58.5 Hz trip band. A test shows both cases.
+- **The town's motors keep a little inertia (0.3 s).** After a trip it is the only physical inertia left.
+- **The hard limits live inside the equipment,** in the battery's management system and each flywheel bank's controller, so no command can break them. Tests throw random command sequences at each machine.
+- **The flywheel's two edges differ.** At the 50 % floor a bank must draw its standby loss from the grid. At the 100 % maximum it takes nothing more, and its losses slow it slightly, which is the safe direction.
+- **Breakers:**
+  - opening a house tile also drops its solar (anti-islanding);
+  - the hospital, police and town hall are dark for 10 s, then on their generators;
+  - pausing the data center's training ramps half its load away in 30 s, and the paused work is counted as deferred, not lost.
+
+**Flags:**
+- **Before LIVE 2026:** a second reactor module (to 56.3 MW total) and at least 36 MW of flywheels.
+- **The battery is small on purpose:** it covers forecast misses, not the midday surplus (a median of 8.8 MWh on the 118 surplus days of 2024), so that surplus is curtailed. Shifting data center training into sunny hours (the project's headline experiment) would aim at exactly that waste.
+- **Every response constant is an ASSUMPTION in `grid.yaml`:** time constants, droops, deadbands and frequency bands.

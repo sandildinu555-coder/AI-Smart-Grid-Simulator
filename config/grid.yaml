@@ -1,0 +1,111 @@
+# The datasheets of the utility's own equipment.
+#
+# Read by the simulated equipment (src/smart_grid/grid_assets/, the world side)
+# AND by the grid brain: a power company knows its own equipment's limits.
+# Units: MW, MWh, seconds, Hz. Every number marked ASSUMPTION is our modelling
+# choice, with the reason; the rest comes from the project brief.
+# scripts/size_grid.py checks these sizes against the 2024 data and LIVE 2026.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The grid as a whole (grid_assets/grid_frequency.py)
+# ─────────────────────────────────────────────────────────────────────────────
+grid:
+  nominal_hz: 60.0
+  brain_step_s: 1.0            # the brain measures and decides once a second
+  physics_step_s: 0.1          # ASSUMPTION: the equipment moves in 0.1 s sub-steps. WHY: the
+                               # flywheels answer the frequency within a second; 1 s Euler steps
+                               # would be too coarse (and unstable) for that fast a loop
+  load_damping: 1.0            # ASSUMPTION: D = 1: motors draw ~1 % less per 1 % lower frequency (typical 1-2)
+  motor_inertia_h_s: 0.3       # ASSUMPTION: the town's motors (fans, pumps, compressors) add a little
+                               # spinning mass of their own, on the grid's base (the reactor's rating).
+                               # WHY it matters: it is all the physical inertia left after a reactor trip
+  frequency_hz:
+    normal_band: [59.95, 60.05]       # ASSUMPTION: where the brain aims (ERCOT's deadband is +-0.036 Hz)
+    safe_band: [59.5, 60.5]           # ASSUMPTION: a SAFETY LIMIT: turbines may not run outside it
+                                      # (blade vibration); the brain must never let it go there
+    load_shedding_below: 59.3         # ERCOT's first under-frequency load-shedding stage
+    trip_band: [58.5, 61.5]           # ASSUMPTION: generator protection trips the plant outside it
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The small modular reactor (grid_assets/nuclear_plant.py)
+# ─────────────────────────────────────────────────────────────────────────────
+nuclear_plant:
+  rated_mw: 40.6               # scripts/size_grid.py: 2024 peak demand (35.26 MW, zero solar) x 1.15.
+                               # LIVE 2026 (30 MW of servers) needs 55.1 MW: a second module later
+  min_fraction: 0.50           # brief: never below 50 % of rated (the reactor stays stable)
+  ramp_fraction_per_min: 0.05  # brief: 5 % of rated per minute (European Utility Requirements load following)
+  step_fraction: 0.10          # brief: a quick step of up to 10 % of rated, borrowed from stored steam;
+                               # the reactor then follows at 5 %/min and the next step waits until it has
+  step_time_constant_s: 5.0    # ASSUMPTION: the turbine valves deliver ~63 % of a step in 5 s
+  bypass_fraction: 0.40        # ASSUMPTION: steam bypass to the condenser for up to 40 % of rated
+                               # (PWRs have 25-100 %). Fast power CUTS: the reactor keeps its heat,
+                               # the steam is wasted, and the reactor ramps down behind it
+  bypass_time_constant_s: 2.0  # ASSUMPTION: bypass valves open in a few seconds
+  overspeed_droop: 0.05        # ASSUMPTION: the turbine's own over-speed governor (every turbine has
+                               # one): above 60 Hz it closes its valves, -100 % of rated per +5 % (3 Hz).
+                               # It only ever LOWERS output; raising output is the brain's request
+  overspeed_deadband_hz: 0.036 # ASSUMPTION: ERCOT's governor deadband
+  inertia_h_s: 4.0             # ASSUMPTION: turbine-generator inertia constant H. Steam units: 2-9 s
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The battery (grid_assets/battery.py): minutes, dispatched by the brain
+# ─────────────────────────────────────────────────────────────────────────────
+battery:
+  power_mw: 3.0                # scripts/size_grid.py: the 99th percentile of the 2024 hourly under-forecast
+                               # (2.86 MW), rounded up. Small on purpose: the reactor's quick step (4.1 MW)
+                               # and ramp take over within minutes
+  energy_mwh: 3.0              # ASSUMPTION: one hour at full power. (Absorbing ALL of 2024's midday surplus
+                               # would need ~9 MWh on a typical surplus day: the rest is curtailed)
+  round_trip_efficiency: 0.88  # ASSUMPTION: lithium-ion AC-to-AC is 85-90 %; split evenly between
+                               # charging and discharging (sqrt(0.88) = 0.938 each way)
+  soc_limits: [0.10, 0.90]     # brief: state of charge allowed 10-90 % (protects the cells)
+  initial_soc: 0.50
+  response_time_constant_s: 0.2   # ASSUMPTION: the inverter reaches ~63 % of a new setpoint in 0.2 s
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The flywheels (grid_assets/flywheels.py): seconds. All banks spin all the time.
+# ─────────────────────────────────────────────────────────────────────────────
+flywheels:
+  unit:                        # reference: one Beacon Power Gen4 flywheel
+    power_kw: 100
+    usable_energy_kwh: 25      # between 50 % and 100 % speed. E = 1/2 I w^2, so 50 % speed holds
+                               # 25 % of full-speed energy: usable = 75 % of it -> 33.3 kWh at full speed
+  speed_band: [0.50, 1.00]     # brief. 1.00 = the hard maximum, set below the rotor's burst limit:
+                               # NEVER exceeded (the bank's own controller tapers absorbing to zero)
+  normal_speed: 0.70           # brief: room to speed up AND slow down
+  warning_speed: 0.95          # brief
+  low_warning_speed: 0.55      # ASSUMPTION: the same early warning near the bottom
+  standby_loss_fraction: 0.02  # brief: ~2 % of rated power, always (bearings, vacuum pump, electronics)
+  # Sized by scripts/size_grid.py to the biggest credible sudden change that is
+  # not a reactor trip: the data center falling to 10 % (23.0 MW in 2024 -> 24 MW).
+  banks:
+    - {name: lead, units: 40, role: lead}          # 4 MW / 1.0 MWh usable: inertia + small corrections
+    - {name: reserve_1, units: 100, role: reserve} # 10 MW / 2.5 MWh: big events only
+    - {name: reserve_2, units: 100, role: reserve} # 10 MW / 2.5 MWh
+  # Each bank's own fast controller (inside the second, before the brain acts),
+  # like a turbine governor: power = droop on the frequency error beyond a deadband.
+  lead_response:
+    deadband_hz: 0.02          # ASSUMPTION: answers almost every wiggle
+    full_power_at_hz: 0.30     # ASSUMPTION: full power 0.30 Hz beyond the deadband
+    synthetic_inertia_h_s: 2.0 # ASSUMPTION: emulated inertia (power against the rate of change of
+                               # frequency), on the reactor's rating: adds to the turbine's 4 s
+  reserve_response:
+    deadband_hz: 0.20          # ASSUMPTION: reserves join only for big events
+    full_power_at_hz: 0.30
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The breakers (grid_assets/breakers.py): one per area
+# ─────────────────────────────────────────────────────────────────────────────
+breakers:
+  house_tiles: 20              # homes_01 .. homes_20
+  facilities: [hospital, police, school, town_hall, mall]
+  backup_generators:           # NFPA 110 Level 1, Type 10: emergency power within 10 s
+    hospital: {start_delay_s: 10}
+    police: {start_delay_s: 10}
+    town_hall: {start_delay_s: 10}
+    data_center: {start_delay_s: 10, ups_ride_through: true}   # ASSUMPTION: its UPS carries the
+                               # servers while the diesels start, so switching costs no computing
+  data_center:
+    training_share: 0.50       # ASSUMPTION: half of the server load is training jobs that can pause
+                               # (inference, the live requests, never pauses)
+    pause_time_s: 30.0         # ASSUMPTION: jobs checkpoint and pause within ~30 s (ramp)
