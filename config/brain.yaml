@@ -1,0 +1,65 @@
+# The grid brain's rules: Sandil's algorithm. Every tunable number of the brain lives here.
+#
+# THE BIG RULE: the brain is a power company running a city it cannot see inside.
+# It reads ONLY:
+#   data_for_brain/     its meter log, area meters and weather forecasts
+#                       (written on the city's side by scripts/export_meter_log.py)
+#   config/brain.yaml   this file: its own rules
+#   config/grid.yaml    the datasheets of its own equipment (stage 3)
+# It never reads config/city.yaml and never imports the city's code:
+# tests/grid_brain/test_boundary.py fails if it does.
+
+# Where the utility operates: a power company knows its own clock and calendar.
+site:
+  timezone: America/Chicago
+
+# Its data, in this folder (relative to the project root).
+data:
+  folder: data_for_brain
+  meter_log: meter_log_hourly.csv
+  area_meters: area_meters_hourly.csv          # for locating faults ONLY, never for forecasting
+  weather_forecast: weather_forecast.csv
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Algorithm 1: forecast the next 24 hourly values of nuclear_needed_kw
+# (src/smart_grid/grid_brain/nuclear_forecast.py, scripts/train_forecaster.py)
+# ─────────────────────────────────────────────────────────────────────────────
+nuclear_forecast:
+  issue_hour_local: 0          # every day at 00:00 Houston time
+  history_hours: 168           # it looks back one week (the same hour last week is the key lag)
+  horizon_hours: 24            # and forecasts 00:00 .. 23:00
+  # Split by time, no shuffling (Houston-time issue dates, both ends included).
+  # Training starts on 8 Jan 2022 because the first week is needed as history.
+  split:
+    train: ["2022-01-08", "2023-10-31"]
+    validation: ["2023-11-01", "2023-12-31"]   # stops training early and picks the winner
+    test: ["2024-01-01", "2024-12-31"]         # judged once; 2024 never chooses
+  january_check: ["2024-01-01", "2024-01-14"]  # the first two weeks after the data center's New Year step
+  # Standard degree-hour base temperatures: below 18 C buildings heat, above 24 C they cool.
+  # (Building physics every utility uses for load forecasting, not the city's model.)
+  heating_below_c: 18.0
+  cooling_above_c: 24.0
+  seed: 2026                   # same seed, same trained models
+  boosting:                    # scikit-learn HistGradientBoostingRegressor
+    learning_rate: 0.05
+    max_iter: 3000
+    max_leaf_nodes: 31
+    min_samples_leaf: 20
+    l2_regularization: 1.0
+    n_iter_no_change: 100      # stop when the validation months haven't improved for 100 trees
+  mlp:                         # PyTorch, the same features as boosting
+    hidden: [128, 64]
+    dropout: 0.1
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    batch_size: 256
+    max_epochs: 400
+    patience: 40               # stop when the validation MAE hasn't improved for 40 epochs
+  lstm:                        # PyTorch seq2seq: encoder reads 168 h, decoder writes 24 h
+    hidden: 64
+    dropout: 0.1
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    batch_size: 32
+    max_epochs: 300
+    patience: 40

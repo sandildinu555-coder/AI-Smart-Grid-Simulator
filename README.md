@@ -38,6 +38,8 @@ python app.py
 | `python scripts/validate_dataset.py` | checks the dataset against real-world benchmarks |
 | `python scripts/train_demand.py` | retrains the demand model into `models/` |
 | `python scripts/train_weather.py` | retrains the LSTM weather generator into `models/` and judges both generators against 2024 |
+| `python scripts/export_meter_log.py` | writes the grid brain's only data, `data_for_brain/`: meter log, area meters, day-ahead weather forecasts (~5 min) |
+| `python scripts/train_forecaster.py` | the grid brain's forecasting contest: trains 7 models, saves the winner to `models/`, writes `docs/forecast_report.md` (~4 min) |
 | `pytest` | runs every test |
 
 ## The three modes (Control Panel tab)
@@ -59,22 +61,26 @@ The mode logic is engine side, in `src/smart_grid/virtual_city_engine/modes.py`,
 ```
 app.py                          entry point: python app.py (Pygame: draws only)
 config/
-  city.yaml                     the Houston site, the town layout, live-weather settings
+  city.yaml                     the Houston site, the town layout, live-weather and weather-forecast settings
+  brain.yaml                    the grid brain's own rules (the brain never reads city.yaml)
   solar.yaml                    rooftop panels, inverters and the roof mix, with sources
   dataset.yaml                  what the Dream City dataset is built from
-scripts/                        build_dataset, validate_dataset, train_demand, train_weather
+scripts/                        build_dataset, validate_dataset, train_demand, train_weather,
+                                export_meter_log (city side), train_forecaster (brain side)
 src/smart_grid/                 the engine side: never imports Pygame
   core/                         site, clock, astronomy, sky, conditions, clouds, city, network
   solar/                        rooftop_solar.py: the PVWatts/SAM chain for every home
   virtual_city_engine/          house_tiles, demand_model, data_center, engine, modes (REPLAY / LIVE),
                                 and the weather generators: weather_generator (analog days),
-                                weather_lstm, weather_statistics
-  grid_brain/                   empty placeholder for the grid brain (built later)
+                                weather_lstm, weather_statistics, weather_service (day-ahead forecasts)
+  grid_brain/                   Sandil's grid brain: sees only data_for_brain/ (test_boundary.py guards it)
+                                brain_data, nuclear_forecast (Algorithm 1)
 ui/                             camera and every drawing file (Pygame)
 tests/                          mirrors src/, ui/ and scripts/
 data_for_city/                  the data card (README.md) and figures; raw/ and processed/ are git-ignored
+data_for_brain/                 the grid brain's data, exported from the city (git-ignored)
 models/                         trained models (git-ignored)
-docs/                           decisions.md, learning_log.md, walkthrough.md, screenshots/
+docs/                           decisions.md, learning_log.md, walkthrough.md, forecast_report.md, screenshots/
 ```
 
 Design decisions and the reasons behind them are in `docs/decisions.md`.

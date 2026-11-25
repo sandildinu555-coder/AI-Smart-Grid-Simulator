@@ -824,3 +824,50 @@ The mean steps up every year with the data center's New Year growth (10 → 15 �
 - **Errors are independent between temperature and humidity.** In reality they are linked (warmer usually means drier).
 - **Rain never appears in the forecast when the hour was dry** (no false alarms). That keeps the rain model simple.
 - **Daylight saving:** each forecast covers 24 UTC hours from local midnight. On the November fall-back day (25 local hours) its last local hour (23:00) isn't covered; on the March day (23 local hours) it reaches 00:00 of the next day.
+
+## 2026-11-25 · Grid brain, stage 2: Algorithm 1, forecasting tomorrow's nuclear need
+
+**Why:** every day at 00:00 the brain must decide how much nuclear power to schedule for the next 24 hours. So it needs a forecast of `nuclear_needed_kw` for 00:00–23:00, made only from what a utility knows at midnight:
+- the last 168 h of its meter log;
+- that day's weather forecast;
+- the calendar.
+
+**What:**
+- **`config/brain.yaml`:** the brain's rules: its time zone, its data files, the split and every model setting.
+- **`grid_brain/brain_data.py`:** loads the meter log and the forecasts, and builds the calendar (US federal holidays, seasons, hour and day as circles).
+- **`grid_brain/nuclear_forecast.py`:** the samples, the features, the 7 contestants, the scorecard, and save/load.
+- **`scripts/train_forecaster.py`:** the contest (about 4 min). It writes `models/nuclear_forecast.joblib` + `.json`, `docs/forecast_report.md` and 3 figures in `docs/figures/forecast/`.
+- **`tests/grid_brain/`:** the wall, the data, the forecaster and the contest.
+
+**Choices and reasons:**
+- **The wall is tested, not promised.** `test_boundary.py` reads every brain file with Python's own parser: its imports, and the strings in its code (docstrings may explain the rule). It also imports the whole brain in a fresh Python and lists what got loaded, to catch a side door.
+  - It caught a real slip during the build: the report's caveat text named the city's config file. It was reworded.
+- **No peeking, by construction.** Every lag is read from the 168-hour history window, and `Samples.lag()` refuses anything under 24 h, which would reach past midnight. A test overwrites everything after midnight with 10⁹ and checks that no input moves.
+- **One sample per day** (the 00:00 issue): 662 train, 61 validation, 366 test.
+- **Level and change versions** for boosting, the MLP and the LSTM, so the target trick and the model type are judged separately.
+- **Early stopping on the validation months** (time-ordered). For boosting that means scikit-learn's `X_val`/`y_val`, not a random slice of the training rows.
+- **The winner is the lowest validation MAE.** 2024 never chooses.
+- **Same seed, same models.** The seed is set before the starting weights are drawn: a test trains twice and compares.
+- **Under-forecast MAE + over-forecast MAE = MAE,** because both are averaged over all hours. So the table shows how the error splits.
+
+**Results (2024, MW):**
+
+| Contestant | Validation MAE | 2024 MAE | Bias | Under-forecast MAE | 1–14 Jan |
+| --- | --- | --- | --- | --- | --- |
+| seasonal naive | 1.28 | 1.33 | −0.12 | 0.73 | 3.37 |
+| boosting, level | **0.38** | 1.63 | −1.51 | 1.57 | 1.85 |
+| boosting, change | 0.61 | 0.69 | −0.16 | 0.43 | **0.81** |
+| MLP, level | 0.43 | 1.28 | −1.18 | 1.23 | 1.95 |
+| MLP, change | 0.43 | **0.55** | −0.20 | **0.38** | 1.12 |
+| LSTM, level | 0.52 | 3.52 | −3.52 | 3.52 | 3.80 |
+| LSTM, change | 0.59 | 0.90 | −0.71 | 0.81 | 1.99 |
+
+**Findings:**
+- **The trap is real.** Every level model is biased low by 1.2–3.5 MW all through 2024, while every change model beats the seasonal naive.
+- **The validation months picked the wrong model.** `boosting_level` wins Nov–Dec 2023 but is 6th of 7 on 2024. Those months contain no New Year step, so they cannot show the trap. The validation set has to look like what the model will face. **Open: Sandil decides at the stage 2 STOP how to choose the winner.**
+- **The LSTM lost to the MLP and to boosting,** in both versions. About 660 training days is little data for a seq2seq net.
+- **`boosting_change` learned the New Year jump from its single example,** January 2023, through the day-of-year features. That is why it is close even in the first week of 2024. One example is thin evidence: it works only because the data center really does grow every January.
+
+**Flags:**
+- **One seed per model:** small gaps between the neural nets may not be real.
+- **The forecasts are synthetic** (see stage 1), and the demand is smooth ERCOT model output, so real errors would be bigger.
