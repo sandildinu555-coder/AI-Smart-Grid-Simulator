@@ -578,9 +578,11 @@ def run_checks(table: pd.DataFrame, hours: pd.DatetimeIndex, clear_sky: pd.Serie
     year = pd.DatetimeIndex(hours).tz_convert(config["site"]["timezone"]).year
     it_kw = data_center.it_capacity_kw(np.asarray(year))
     pue = table["data_center_kw"].to_numpy() / it_kw
-    check(table["data_center_kw"].notna().all() and pue.min() >= 1.09 - 1e-6 and pue.max() < 2.0,
+    settings = data_center.settings()
+    free = 1 + settings["fan_fraction"] + settings["loss_fraction"] + settings["other_fraction"]
+    check(table["data_center_kw"].notna().all() and pue.min() >= free - 1e-4 and pue.max() < 2.0,
           f"data_center_kw = formula at IT capacity: PUE {pue.min():.3f}..{pue.max():.3f} "
-          f"(1.09 = free cooling, no chiller)")
+          f"({free:.2f} = free cooling, no chiller)")
     check((table["total_kw"] - table["town_kw"] - table["data_center_kw"]).abs().max() < 0.011,
           "total_kw = town_kw + data_center_kw")
 
