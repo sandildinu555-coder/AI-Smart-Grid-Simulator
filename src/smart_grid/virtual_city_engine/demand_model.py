@@ -43,6 +43,11 @@ import pandas as pd
 from pandas.tseries.holiday import USFederalHolidayCalendar
 
 TZ = "America/Chicago"
+# What the model learns: human behaviour, which has no formula. The data center
+# is NOT a target, on purpose: its power is physics we can write down
+# (IT + IT / COP(T) + overheads, virtual_city_engine/data_center.py), so a
+# network would only learn that formula back, with errors, and couldn't follow
+# a change in capacity it never saw.
 TARGETS = ("per_house_kw", "business_kw")
 HEATING_BELOW_C = 18.0
 COOLING_ABOVE_C = 22.0

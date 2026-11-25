@@ -20,6 +20,7 @@ import pandas as pd
 from pvlib.location import Location
 
 from smart_grid.core.conditions import BaseWeather
+from smart_grid.virtual_city_engine import data_center
 
 ROOT = Path(__file__).resolve().parents[3]
 DATASET_CSV = ROOT / "data_for_city" / "processed" / "dream_city_hourly_2022_2024.csv"
@@ -180,9 +181,11 @@ class CityState:
     tiles: pd.DataFrame                # per house tile: homes, demand_kw, solar_kw, net_kw
     solar: object                      # the rooftop fleet's full output (FleetOutput)
     facilities_kw: dict                # hospital, police, school, town_hall, mall
-    data_center_kw: float
+    data_center_kw: float              # kW drawn (positive): IT + cooling + overheads
     nuclear_kw: float
     demand_source: str                 # where the demand came from (see VirtualCityEngine)
+    data_center: dict = None           # its breakdown: it_kw, cooling_kw, fans_kw, losses_kw, other_kw,
+                                       # total_kw, pue (data_center.power_kw at this hour's temperature)
 
     @property
     def houses_kw(self):
@@ -257,8 +260,8 @@ class VirtualCityEngine:
             raise RuntimeError("generate mode needs a weather generator")
 
         placeholders = {b["id"]: float(b.get("power_kw", 0.0)) for b in read_city_config()["buildings"]}
-        self.data_center_kw = -placeholders.get("data_center", 0.0)      # stored as a draw (negative)
-        self.nuclear_kw = placeholders.get("nuclear", 0.0)
+        self.nuclear_kw = placeholders.get("nuclear", 0.0)               # placeholder until the grid physics
+        # The data center has no placeholder: _compute works it out every hour (data_center.py).
 
         self.overrides = {}            # weather column -> value in real units
         self.override_since = {}       # weather column -> first UTC hour it applies
@@ -401,6 +404,10 @@ class VirtualCityEngine:
             source = "model"
 
         town = per_house * self.tiles.total_homes
+        # The data center from its formula, at this hour's temperature AFTER any slider (so the
+        # temperature slider moves its cooling too) and the server capacity of this Houston year.
+        year = hour.tz_convert(self.site.zone).year
+        dc = data_center.power_kw(weather["temp_c"], data_center.it_capacity_kw(year))
         sky = weather_for_hour(self.site, hour, weather["solar_w_m2"], weather["temp_c"], weather["wind_m_s"])
         output = self.fleet.update(sky)
         solar = np.array([output.tile_ac_kw[t] for t in self.tiles.ids])
@@ -410,4 +417,5 @@ class VirtualCityEngine:
         return CityState(hour_utc=hour, local=hour.tz_convert(self.site.zone).to_pydatetime(), mode=self.mode,
                          weather=weather, overridden=overridden, tiles=tiles, solar=output,
                          facilities_kw={k: float(v) for k, v in facilities.items()},
-                         data_center_kw=self.data_center_kw, nuclear_kw=self.nuclear_kw, demand_source=source)
+                         data_center_kw=dc["total_kw"], nuclear_kw=self.nuclear_kw, demand_source=source,
+                         data_center=dc)

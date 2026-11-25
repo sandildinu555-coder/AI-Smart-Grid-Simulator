@@ -156,7 +156,15 @@ def draw_inspector(screen, font, building, state, engine, summaries, tile_sun):
             details.append(f"Power: {format_power(state.facilities_kw[building.id])}")
             details.append("(Dream City dataset)" if state.mode == "replay" else "(demand model)")
         elif building.id == "data_center":
-            details.append(f"Power: {format_power(state.data_center_kw)} (placeholder)")
+            # From its physics formula this hour (virtual_city_engine/data_center.py).
+            dc = state.data_center
+            cooling = (f"Cooling: {format_power(dc['cooling_kw'])}" if dc["cooling_kw"] > 0
+                       else "Cooling: free (chillers off)")
+            details += [f"Total: {format_power(dc['total_kw'])}",
+                        f"IT: {format_power(dc['it_kw'])}",
+                        cooling,
+                        f"PUE: {dc['pue']:.3f}",
+                        f"Outdoor: {state.weather['temp_c']:.1f} C"]
         elif building.id == "nuclear":
             details.append(f"Output: {format_power(state.nuclear_kw)} (placeholder)")
         else:
@@ -173,49 +181,22 @@ def draw_inspector(screen, font, building, state, engine, summaries, tile_sun):
 
 def draw_grid_summary(screen, font, state, total_homes):
     """Supply, demand and the mismatch dP this hour, from the Virtual City Engine."""
-    panel = pygame.Rect(1070, 565, 180, 145)
-
-    pygame.draw.rect(
-        screen, HEADER_COLOUR, panel, border_radius=8
-    )
-
-    draw_text(
-        screen, font, "GRID (ENGINE)",
-        (1082, 574), SOLAR_COLOUR
-    )
-
-    draw_text(
-        screen, font,
-        f"Supply: {format_power(state.supply_kw)}",
-        (1082, 598)
-    )
-
-    draw_text(
-        screen, font,
-        f"Demand: {format_power(state.total_demand_kw)}",
-        (1082, 620)
-    )
+    panel = pygame.Rect(1070, 565, 180, 155)
+    pygame.draw.rect(screen, HEADER_COLOUR, panel, border_radius=8)
 
     delta = state.delta_kw
-    delta_colour = (120, 220, 140) if delta >= 0 else (240, 110, 110)
-
-    draw_text(
-        screen, font,
-        f"dP: {'+' if delta >= 0 else ''}{format_power(delta)}",
-        (1082, 642), delta_colour
-    )
-
-    draw_text(
-        screen, font,
-        f"Rooftop solar: {format_power(state.rooftop_solar_kw)}",
-        (1082, 664), SOLAR_COLOUR
-    )
-
-    draw_text(
-        screen, font,
-        f"Homes: {total_homes:,}",
-        (1082, 686), MUTED_COLOUR
-    )
+    lines = [
+        ("GRID (ENGINE)", SOLAR_COLOUR),
+        (f"Supply: {format_power(state.supply_kw)}", TEXT_COLOUR),
+        (f"Demand: {format_power(state.total_demand_kw)}", TEXT_COLOUR),
+        (f"  data center: {format_power(state.data_center_kw)}", MUTED_COLOUR),
+        (f"dP: {'+' if delta >= 0 else ''}{format_power(delta)}",
+         (120, 220, 140) if delta >= 0 else (240, 110, 110)),
+        (f"Rooftop solar: {format_power(state.rooftop_solar_kw)}", SOLAR_COLOUR),
+        (f"Homes: {total_homes:,}", MUTED_COLOUR),
+    ]
+    for i, (message, colour) in enumerate(lines):
+        draw_text(screen, font, message, (1082, 573 + i * 20), colour)
 
 
 def main(max_frames=None, screenshot=None, view="city", select=None, start=None, weather_source="replay"):

@@ -8,7 +8,8 @@ Six checks, each printing our value, the benchmark, pass/fail and why:
   1. kWh per house per year vs EIA's Texas average (and how much of the gap
      Houston's extra air conditioning explains, using NOAA degree days).
   2. Summer / winter demand ratio vs ERCOT's real Coast weather-zone load.
-  3. Daily shape: peak hours, and hourly correlation of total_kw with real Coast load.
+  3. Daily shape: peak hours, and hourly correlation of town_kw with real Coast load
+     (town_kw = houses + businesses: the data center is calculated, not in ERCOT's profiles).
   4. Facilities: kWh per ft2 vs CBECS 2018, and weekday vs weekend use.
   5. Weather: yearly mean temperature and rainfall vs NWS Houston (IAH airport).
   6. Sunlight: kWh per m2 per year vs NREL's NSRDB for Houston.
@@ -206,7 +207,7 @@ def check_2_seasons(table: pd.DataFrame, coast: pd.Series) -> None:
     summer, winter = local.month.isin([6, 7, 8]), local.month.isin([12, 1, 2])
     real = coast[summer].mean() / coast[winter].mean()
     report(2, "Summer / winter average demand",
-           f"houses {ours:.2f}x  (total_kw {years.loc[season == 'summer', 'total_kw'].mean() / years.loc[season == 'winter', 'total_kw'].mean():.2f}x)",
+           f"houses {ours:.2f}x  (town_kw {years.loc[season == 'summer', 'town_kw'].mean() / years.loc[season == 'winter', 'town_kw'].mean():.2f}x)",
            f"ERCOT Coast zone {real:.2f}x",
            "ERCOT Hourly Load Data Archives https://www.ercot.com/gridinfo/load/load_hist",
            ours >= real and ours < 3,
@@ -229,14 +230,14 @@ def check_3_daily_shape(table: pd.DataFrame, coast: pd.Series) -> dict:
            "Homes peak when people are back and the house has soaked up the day's heat; "
            "businesses peak while open.")
 
-    joined = pd.DataFrame({"ours": table["total_kw"], "coast": coast}).dropna()
+    joined = pd.DataFrame({"ours": table["town_kw"], "coast": coast}).dropna()
     r_hourly = joined["ours"].corr(joined["coast"])
     day = joined.index.tz_convert(TZ).date
     within_day = joined - joined.groupby(day).transform("mean")    # remove each day's level: shape only
     r_shape = within_day["ours"].corr(within_day["coast"])
     daily = joined.groupby(day).mean()
     r_daily = daily["ours"].corr(daily["coast"])
-    report("3b", "Hourly correlation of total_kw with real Coast zone load",
+    report("3b", "Hourly correlation of town_kw with real Coast zone load",
            f"r = {r_hourly:.3f} hourly ({len(joined):,} hours); daily means r = {r_daily:.3f}; "
            f"hour-of-day shape only r = {r_shape:.3f}",
            "no pass mark: reported, not graded (see why)",
@@ -359,7 +360,7 @@ def make_figures(table: pd.DataFrame, coast: pd.Series, r: dict) -> None:
     plt.close(fig)
 
     # 2. Daily means over three years, each divided by its own mean.
-    daily = pd.DataFrame({"total": table["total_kw"], "coast": coast}).dropna()
+    daily = pd.DataFrame({"total": table["town_kw"], "coast": coast}).dropna()
     daily = daily.groupby(daily.index.tz_convert(TZ).date).mean()
     daily.index = pd.to_datetime(daily.index)
     fig, ax = plt.subplots(figsize=(10, 3.6))
@@ -367,7 +368,7 @@ def make_figures(table: pd.DataFrame, coast: pd.Series, r: dict) -> None:
     ax.plot(daily.index, daily["coast"] / daily["coast"].mean(), color=AQUA, linewidth=1.2,
             label="ERCOT Coast zone (real)")
     ax.plot(daily.index, daily["total"] / daily["total"].mean(), color=BLUE, linewidth=1.2,
-            label="Dream City total_kw")
+            label="Dream City town_kw")
     ax.set_ylabel("Daily mean / 3-year mean", color=INK_2)
     ax.legend(frameon=False, labelcolor=INK_2, loc="upper left", ncols=2)
     style(ax)

@@ -10,7 +10,7 @@ A SimCity-style app of **Dream City**, a simulated suburb of Houston, Texas. An 
 
 - 2,000 houses with rooftop solar, shown as 20 tiles (each tile = 100 homes)
 - Small modular nuclear reactor (SMR) for 24/7 baseload
-- AI data center that grows in steps (10 → 15 → 20 MW)
+- AI data center that grows in steps (10 → 15 → 20 MW in 2022–2024, then 25 and 30 MW); its power is a physics formula of the temperature
 - Hospital, police, school, town hall, shopping mall
 - Flywheel (seconds), small battery (minutes), plus nuclear ramp-up (slow)
 
@@ -89,7 +89,7 @@ Why flywheel plus small battery instead of a big battery: big batteries are expe
 | Grid frequency | 60 Hz nominal |
 | Houses | 2,000, each with 6 kW rooftop solar; drawn as 20 tiles of 100 homes |
 | Nuclear | One small modular reactor (SMR), runs near full output 24/7, ramps slowly |
-| Data center | 10 MW in year 1, 15 MW in year 2, 20 MW from year 3 |
+| Data center | Servers (IT): 10 MW in 2022, 15 MW in 2023, 20 MW in 2024, 25 MW in 2025, 30 MW in 2026 (`config/city.yaml` data_center:). Power = IT + cooling + overheads, a formula of the temperature |
 | Critical loads | Hospital, police |
 | Other loads | School, town hall, shopping mall |
 | Storage | Flywheel (seconds) and small battery (minutes) |

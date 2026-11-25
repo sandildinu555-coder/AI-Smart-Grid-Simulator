@@ -28,3 +28,13 @@ Newest at the bottom. Design choices and their reasons are in `docs/decisions.md
 - **A leap year has 8,784 hours.** "kWh per year" can mean average power × 8,760 (13,541 for 2024) or the year's real total (13,578). State which one you mean.
 
 **Still to do:** answer the three Phase 0 questions, write `season_for`, and make the small change.
+
+---
+
+## Data center · PUE and COP
+
+- **COP (coefficient of performance)** = heat moved ÷ electricity used. A chiller with COP 5 moves 5 kW of heat out of the servers for every 1 kW it draws.
+- **The ideal (Carnot) COP is T_cold ÷ (T_hot − T_cold), in kelvin.** The bigger the "lift" from the cold water to the hot outdoor air, the worse the COP. That's why the data center costs more to cool on hot afternoons. Real chillers reach about half the ideal.
+- **Free cooling:** when the outdoor air is no warmer than the chilled water, no lift is needed. The chillers rest, and COP is effectively infinite.
+- **PUE (power usage effectiveness)** = everything the data center draws ÷ what the servers (IT) draw. 1.0 would mean zero overhead. Ours is 1.09 in free cooling and up to 1.31 in the hottest hour.
+- **The chain:** cooling = IT ÷ COP, so total = IT × (1 + 1/COP + 0.09), and PUE = 1.09 + 1/COP.

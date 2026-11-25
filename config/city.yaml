@@ -7,8 +7,9 @@
 # power_kw: + pushes power INTO the grid, - draws power FROM it.
 # The power_kw numbers below are placeholders. While the app runs, the Virtual
 # City Engine supplies live values for the houses and the five facilities from
-# the Dream City dataset (config/dataset.yaml). The nuclear plant and the data
-# center keep their placeholder sizes until the grid brain's phase.
+# the Dream City dataset (config/dataset.yaml), and the data center's from its
+# physics formula (data_center: below). The nuclear plant keeps its placeholder
+# size until the grid brain's phase.
 
 # Where the town is: Houston, Texas (the NASA POWER grid point the dataset uses).
 # US Central time, with daylight saving: CDT in summer, CST in winter.
@@ -94,12 +95,24 @@ buildings:
   - {id: battery,     type: battery,       tile: [11, 5],  size: [2, 2], power_kw: 0}
 
   # Loads
-  - {id: data_center, type: data_center,   tile: [3, 6],   size: [4, 5], power_kw: -10000}  # 10 MW in year 1
+  - {id: data_center, type: data_center,   tile: [3, 6],   size: [4, 5]}  # power: the data_center: section
   - {id: hospital,    type: hospital,      tile: [13, 3],  size: [3, 3], power_kw: -800}
   - {id: police,      type: police,        tile: [17, 3],  size: [2, 2], power_kw: -60}
   - {id: school,      type: school,        tile: [13, 9],  size: [3, 2], power_kw: -200}
   - {id: town_hall,   type: town_hall,     tile: [18, 8],  size: [3, 2], power_kw: -80}
   - {id: mall,        type: mall,          tile: [22, 6],  size: [4, 3], power_kw: -600}
+
+# The AI data center's power: a physics formula of the outdoor temperature
+# (src/smart_grid/virtual_city_engine/data_center.py), not a fitted model.
+#   total = IT + cooling + fans + losses + other;  cooling = IT / COP(T);  PUE = total / IT
+data_center:
+  it_capacity_kw_by_year: {2022: 10000, 2023: 15000, 2024: 20000, 2025: 25000, 2026: 30000}
+  chiller_target_c: 18     # the chilled water the servers are cooled with
+  approach_c: 5            # outdoor air reaching the condenser is 5 C hotter
+  carnot_fraction: 0.5     # a real chiller reaches 50 % of the ideal (Carnot) COP
+  fan_fraction: 0.03       # fans: 3 % of IT power
+  loss_fraction: 0.05      # UPS and transformers: 5 % of IT power
+  other_fraction: 0.01     # lights and offices: 1 % of IT power
 
 # The neighbourhood: a grid of house tiles, each standing for many homes.
 house_tiles:

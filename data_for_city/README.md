@@ -2,15 +2,16 @@
 
 One row per hour from **2022-01-01 00:00 to 2024-12-31 23:00 Houston time**: 26,304 rows, with no missing hours and no repeated hours.
 **Train on 2022–2023, test on 2024.** Nothing fitted in the build looks at 2024 (see *Train/test split*).
-Dream City is a made-up suburb of Houston, Texas, with 2,000 houses plus a hospital, a police station, a school, a town hall and a strip mall.
+Dream City is a made-up suburb of Houston, Texas, with 2,000 houses plus a hospital, a police station, a school, a town hall, a strip mall and an AI data center.
 
 - **Weather is real:** NASA POWER estimates for the Houston grid cell.
 - **Demand shapes are real:** ERCOT's published load profiles for the Houston (COAST) weather zone.
 - **The size is ours:** we scaled the profiles to the town.
+- **The data center is calculated, not measured:** a physics formula of the temperature (see *5. Data center*).
 
 | | |
 | --- | --- |
-| File | `data_for_city/processed/dream_city_hourly_2022_2024.csv`, 3.7 MB, 17 columns. Not in git: rebuild it, see below |
+| File | `data_for_city/processed/dream_city_hourly_2022_2024.csv`, 4.1 MB, 19 columns. Not in git: rebuild it, see below |
 | Place | Houston, TX (29.76° N, 95.37° W), ERCOT COAST weather zone |
 | Period (Houston time) | 2022-01-01 00:00 CST to 2024-12-31 23:00 CST: three whole calendar years |
 | Period (UTC) | 2022-01-01 06:00 to 2025-01-01 05:00 |
@@ -31,6 +32,7 @@ python scripts/build_dataset.py
 - **Real (NASA):** NASA POWER estimates of the actual weather.
 - **ERCOT × scale:** the shape is ERCOT's published profile; the size is our town's.
 - **Derived:** computed from the timestamp.
+- **Calculated:** a formula of other columns (no measurement behind it).
 
 | # | Column | Type | Unit | Meaning | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -50,7 +52,9 @@ python scripts/build_dataset.py
 | 14 | `wind_m_s` | float | m/s | Wind speed at 10 m (`WS10M`) | Real (NASA) |
 | 15 | `houses_kw` | float | kW | Electricity used by the 2,000 houses (no rooftop solar) | ERCOT × scale |
 | 16 | `business_kw` | float | kW | Electricity used by the five facilities | ERCOT × scale |
-| 17 | `total_kw` | float | kW | `houses_kw + business_kw` | ERCOT × scale |
+| 17 | `town_kw` | float | kW | The town without its data center: `houses_kw + business_kw`. (Before the data center was added, this column was called `total_kw`.) | ERCOT × scale |
+| 18 | `data_center_kw` | float | kW | Electricity used by the AI data center: its servers (IT) plus cooling, fans, power losses and lights. **Calculated, not measured**: a formula of `temp_c` and the year's server capacity (10 MW in 2022, 15 MW in 2023, 20 MW in 2024) | Calculated |
+| 19 | `total_kw` | float | kW | Everything the town uses: `town_kw + data_center_kw` | Calculated |
 
 Loading it in pandas: the local offsets change with daylight saving, so parse `local_time` through UTC.
 
@@ -98,7 +102,9 @@ Because the constants are fitted on 2022–23 and only *applied* to 2024, the te
 | `wind_m_s` | 0.04 | 3.27 | 15.0 | Max: Hurricane Beryl, 8 Jul 2024 06:00 |
 | `houses_kw` | 793 | 3,138 | 9,981 | 0.40 to 4.99 kW per house. 13,847 kWh per house per year in the train years |
 | `business_kw` | 425 | 721 | 1,220 | |
-| `total_kw` | 1,237 | 3,859 | 11,038 | Peak 27 Aug 2023 17:00, during Houston's record heat |
+| `town_kw` | 1,237 | 3,859 | 11,038 | Peak 27 Aug 2023 17:00, during Houston's record heat |
+| `data_center_kw` | 10,900 | 17,365 | 25,558 | 10,900 = 10 MW of servers in free cooling (PUE 1.09). Steps up each New Year with the server capacity. Peak 21 Aug 2024 15:00 |
+| `total_kw` | 12,183 | 21,224 | 35,263 | The data center is 75 % (2022) to 86 % (2024) of everything the town uses. Peak 20 Aug 2024 17:00 |
 
 ## How it was built
 
@@ -187,7 +193,21 @@ One constant per facility makes its **2022–2023** average equal to floor area 
 
 Change any size in `config/dataset.yaml` and rebuild.
 
-### 5. Gaps
+### 5. Data center: a formula, not a measurement
+`data_center_kw` is **calculated** from the hour's `temp_c` and the server (IT) capacity of that Houston calendar year, by `src/smart_grid/virtual_city_engine/data_center.py`. Every number is in `config/city.yaml` (`data_center:`).
+
+- **Servers (IT):** full capacity all year, 24/7: 10 MW in 2022, 15 MW in 2023, 20 MW in 2024.
+- **Cooling** = IT ÷ COP. COP is how many kW of heat the chillers move per kW of electricity.
+  - The chillers make 18 °C water.
+  - The outdoor air reaching their condensers is 5 °C hotter than `temp_c`.
+  - COP = 0.5 × (18 + 273.15) ÷ (`temp_c` + 5 − 18): half the ideal (Carnot) value.
+  - When `temp_c` + 5 ≤ 18 °C, the chillers rest: free cooling, 0 kW.
+- **Overheads:** fans 3 %, UPS and transformer losses 5 %, lights and offices 1 % of IT.
+- **PUE** = `data_center_kw` ÷ IT: 1.09 in free cooling, up to 1.31 in the hottest hour. The yearly average is 1.16.
+
+Example: the first row (21.86 °C, 10 MW of servers) gives a COP of 16.4, so cooling is 609 kW and `data_center_kw` = 10,000 + 609 + 300 + 500 + 100 = 11,508.62 kW.
+
+### 6. Gaps
 
 | Data | Rule |
 | --- | --- |
@@ -200,9 +220,9 @@ The build prints how many values it filled per column. For 2022–2024 nothing n
 
 If a hole ever sat on the train/test boundary (31 Dec 2023 / 1 Jan 2024), the straight line would borrow one value from the other side. It's a tiny leak, but it is one; for now there is nothing to fill.
 
-### 6. Checks (the build stops if any fails)
+### 7. Checks (the build stops if any fails)
 
-All 20 pass:
+All 22 pass:
 
 - **Rows and hours**
   - Exactly 26,304 rows, from 2022-01-01 00:00 to 2024-12-31 23:00 Houston time.
@@ -214,7 +234,9 @@ All 20 pass:
   - A house uses its target kWh per year **in the train years** (the target itself must be within 9,000…20,000).
 - **Totals**
   - `business_kw` averages its CBECS target **in the train years**. The test year is printed beside it, not forced.
-  - `total_kw` = `houses_kw + business_kw`.
+  - `town_kw` = `houses_kw + business_kw`.
+  - `data_center_kw` matches its formula: no blanks, PUE between 1.09 and 2.
+  - `total_kw` = `town_kw + data_center_kw`.
 - **Daylight saving**
   - ERCOT gives exactly 92 or 100 values on the six clock-change days.
   - The output has 23-hour local days on 2022-03-13, 2023-03-12 and 2024-03-10, and 25-hour days on 2022-11-06, 2023-11-05 and 2024-11-03.
@@ -245,7 +267,7 @@ What the figures show:
 | 1 | Electricity per house per year | **13,847 kWh** in the train years (2022 13,882 · 2023 13,812); test year 2024 13,578 | 13,752 kWh Texas average home (1,146 kWh/month, 2023) × Houston weather factor 1.0069 (fitted on 2022–23) = **13,847** | [EIA table 5A](https://www.eia.gov/electricity/sales_revenue_price/pdf/table_5A.pdf) and NOAA degree days | PASS, but by construction (the level is set from EIA); the test is the recomputed weather factor, see below |
 | 2 | Summer ÷ winter average demand | houses **2.24×**, total 2.05× | ERCOT Coast zone **1.43×** | [ERCOT hourly load archive](https://www.ercot.com/gridinfo/load/load_hist) | PASS: homes swing more than a zone full of flat industry, as they should |
 | 3a | Peak hours (local) | houses **18:00–19:00**; facilities on weekdays **15:00–16:00** | homes peak in the evening (16–21 h), businesses in working hours (9–17 h) | ERCOT hourly load archive (zone shape) | PASS |
-| 3b | Hourly correlation of `total_kw` with the real Coast zone | **r = 0.938** (26,304 hours); daily means r = 0.956; shape within each day r = 0.923 | — | ERCOT hourly load archive | Reported, not graded: partly built in (see below) |
+| 3b | Hourly correlation of `town_kw` with the real Coast zone | **r = 0.938** (26,304 hours); daily means r = 0.956; shape within each day r = 0.923 | — | ERCOT hourly load archive | Reported, not graded: partly built in (see below) |
 | 4 | Facilities: kWh/ft²/yr, weekday ÷ weekend | hospital 28.8, 1.02 · police 12.8, 1.02 · school 8.4, **1.47** · town hall 12.8, 1.17 · mall 20.6, 1.17 | CBECS 2018 means: 28.8 / 12.8 / 8.4 / 12.8 / 20.6. The school and offices should drop more at weekends than the 24/7 hospital | [EIA CBECS 2018, table C22](https://www.eia.gov/consumption/commercial/data/2018/ce/pdf/c22.pdf) | PASS, with a caveat (see below) |
 | 5 | Yearly mean temperature and rain | 2022: 21.3 °C, 817 mm · 2023: 22.2 °C, 883 mm · 2024: 21.9 °C, 1,379 mm | Houston Bush Airport (IAH): 21.6 °C, 1,049 mm · 22.6 °C, 1,060 mm · 22.8 °C, 1,503 mm | NWS station data through [NOAA ACIS](https://data.rcc-acis.org), the database behind NWS NOWData | PASS: temperature −0.2 to −0.9 °C (limit ±1 °C); rain −22 %, −17 %, −8 % (limit ±25 %) |
 | 6 | Sunlight on flat ground per year | **1,729 kWh/m²** (2022 1,801 · 2023 1,731 · 2024 1,656) | **1,756 kWh/m²**: NREL NSRDB, 2005–2015 average (range 1,670–1,887) | NREL NSRDB via [EU JRC PVGIS](https://re.jrc.ec.europa.eu/pvg_tools/) (`PVGIS-NSRDB`) | PASS: −1.5 % (limit ±10 %) |
@@ -328,6 +350,7 @@ What the figures show:
 - **The business shapes are generic.** Each one is the average of thousands of businesses in a load-factor class, so the school has no summer holiday and the mall has no exact opening hours.
 - **CBECS intensities are US averages from 2018**, not Houston-specific. The weather-driven shape carries the Houston climate; CBECS only sets each facility's yearly total.
 - **No holiday column.** Holidays such as Christmas affect demand but aren't flagged.
+- **The data center is a formula with a flat server load.** Its servers run at full capacity every hour (no busy or quiet hours, no shifted training jobs), and its chillers follow an idealised COP that is optimistic just above the free-cooling line. It is not ERCOT data: validation compares `town_kw`, not `total_kw`, with ERCOT's real load.
 - **No rooftop solar in the data.** `houses_kw` is what the houses use; the Virtual City Engine adds each tile's rooftop solar on top (net load = demand - solar).
 - **Our "demand" is itself a model output.** `houses_kw` and `business_kw` come from ERCOT's settlement models, run on observed weather. They are smoother and more weather-driven than metered load (no holidays, outages or behaviour noise). A model trained to predict them from weather will look more accurate than it would on a real town's meters.
 

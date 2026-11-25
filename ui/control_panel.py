@@ -320,7 +320,7 @@ class ControlPanel:
             (f"Rooftop solar: {solar / 1000:.2f} MW  ({share:.0f} % of {fleet.dc_capacity_kw / 1000:.1f} MW panels, "
              f"{panel_temp:.0f} °C)", SOLAR),
             (f"Demand: houses {state.houses_kw / 1000:.2f} MW  ·  facilities {state.business_kw / 1000:.2f} MW  ·  "
-             f"data center {state.data_center_kw / 1000:.0f} MW", TEXT),
+             f"data center {state.data_center_kw / 1000:.1f} MW (PUE {state.data_center['pue']:.2f})", TEXT),
             (f"Supply {state.supply_kw / 1000:.2f} MW  ·  demand {state.total_demand_kw / 1000:.2f} MW  ·  "
              f"dP {state.delta_kw / 1000:+.2f} MW", TEXT),
             (f"Sunlight: {c.ghi:.0f} W/m²  (clear sky {c.ghi_clear:.0f})  ·  {c.cloud_name}  ·  "

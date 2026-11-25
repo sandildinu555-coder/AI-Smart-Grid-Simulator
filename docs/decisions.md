@@ -693,3 +693,44 @@ All numbers are in `docs/figures/step5_weather_scores.json`; the figures are `do
 - **Calibration fixed temperature but not the chain.** The calibrated LSTM is too dry, while the uncalibrated one had about the right moisture but drifted 1–2 °C (warm in one run, cool in another). Per-head shifts can't fix a coupled drift; multi-step training (scheduled sampling) is the principled next step.
 - **2024 was wetter, more humid and had no 40 °C day**, unlike both training years. A generator learns its training years' climate, so some misses are 2024's own character.
 - **No hurricane in the training years**, so neither generator makes one. Analog days can't make any day outside 2022–23.
+
+## 2026-11-24 · Data center = formula, not MLP
+
+**Decision:** the data center's power is a physics formula of the outdoor temperature, not a placeholder and not a demand-model target.
+- **The formula** (`virtual_city_engine/data_center.py`; every number in `config/city.yaml` `data_center:`):
+  - total = IT + IT ÷ COP(T) + 3 % fans + 5 % UPS and transformer losses + 1 % lights and offices (all % of IT).
+  - COP = 0.5 × (18 + 273.15) ÷ (T + 5 − 18): half the Carnot COP of a chiller making 18 °C water, with the condenser air 5 °C above the outdoor air.
+  - Free cooling (T + 5 ≤ 18 °C): 0 kW of cooling.
+  - IT = the year's server capacity, at full load every hour: 10, 15, 20, 25 and 30 MW for 2022–2026.
+- **Dataset:**
+  - the old `total_kw` is now `town_kw` (same values);
+  - a new `data_center_kw` column is CALCULATED from `temp_c` and the Houston year's capacity;
+  - the new `total_kw` = `town_kw` + `data_center_kw`;
+  - two build checks were added (22 in all).
+- **Validation compares `town_kw` with ERCOT Coast load** (r = 0.938, unchanged), because the data center isn't in ERCOT's profiles.
+- **Engine:**
+  - every hour runs the formula at the temperature *after* slider overrides, so the temperature slider moves the cooling too;
+  - in replay with no sliders it equals the CSV (within its 0.01 kW rounding);
+  - `CityState.data_center` holds the breakdown;
+  - the inspector shows total, IT, cooling, PUE and the outdoor temperature.
+- **The demand model is unchanged:** targets are still `per_house_kw` and `business_kw`. Its 2024 MAE is 0.1285 kW / 22.69 kW, the same before and after the rebuild, so no retraining was needed.
+
+**Why a formula, not the MLP:**
+- The data center's power is physics we can write down: heat out = electricity in, chillers have a COP, overheads are fixed fractions.
+- A network would only learn that formula back, with errors, and couldn't follow a capacity it never saw (25 or 30 MW).
+- The MLP is for human behaviour, which has no formula.
+
+**Results** (average data center power and energy-weighted PUE):
+
+| Year | IT | Data center | PUE | Free-cooling hours | Share of `total_kw` |
+| --- | --- | --- | --- | --- | --- |
+| 2022 | 10 MW | 11.57 MW | 1.157 | 1,943 | 75 % |
+| 2023 | 15 MW | 17.38 MW | 1.159 | 1,531 | 82 % |
+| 2024 | 20 MW | 23.13 MW | 1.157 | 1,427 | 86 % |
+
+**Flags:**
+- **The data center now dwarfs the town.** It is 75–86 % of `total_kw` (11.6–23.1 MW against ~3.9 MW). That follows from the brief's sizes, but every total is now mostly this one formula.
+- **The 15 MW reactor placeholder** now leaves dP strongly negative: for example −13.4 MW on 21 August 2024 at 15:00. Kept on purpose, as the gap the grid brain must close.
+- **Flat server load.** The servers are at 100 % all hours. There is no inference/training split yet, so there is nothing for the brain to shift until that is added.
+- **Optimistic in mild weather.** Just above the free-cooling line the formula's COP is very large (34 kW of cooling for 10 MW at 13.5 °C), whereas real chillers top out around COP 10–15. It was kept because it makes PUE continuous and never falling. A COP cap would add a jump at the free-cooling line.
+- **25 and 30 MW for 2025–2026 extend the brief's "20 MW from year 3".** Those years aren't used yet. CLAUDE.md was updated to match the config.

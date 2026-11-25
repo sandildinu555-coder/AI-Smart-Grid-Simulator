@@ -49,6 +49,8 @@ import requests
 import yaml
 from pvlib.location import Location
 
+from smart_grid.virtual_city_engine import data_center
+
 # ---------------------------------------------------------------- paths
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,7 +121,7 @@ OUTPUT_COLUMNS = [
     "timestamp_utc", "local_time", "date", "hour", "day_of_year", "day_of_week",
     "is_weekend", "season",
     "temp_c", "humidity_pct", "precip_mm", "cloud_pct", "solar_w_m2", "wind_m_s",
-    "houses_kw", "business_kw", "total_kw",
+    "houses_kw", "business_kw", "town_kw", "data_center_kw", "total_kw",
 ]
 
 
@@ -571,8 +573,16 @@ def run_checks(table: pd.DataFrame, hours: pd.DatetimeIndex, clear_sky: pd.Serie
           f"business_kw averages {business_train:,.1f} kW in the train years (target {target:,.1f} from CBECS); "
           f"test year: {table.loc[test, 'business_kw'].mean():,.1f}")
     check(table["business_kw"].gt(0).all(), f"business_kw always positive: min {table['business_kw'].min():,.1f}")
-    check((table["total_kw"] - table["houses_kw"] - table["business_kw"]).abs().max() < 0.011,
-          "total_kw = houses_kw + business_kw")
+    check((table["town_kw"] - table["houses_kw"] - table["business_kw"]).abs().max() < 0.011,
+          "town_kw = houses_kw + business_kw")
+    year = pd.DatetimeIndex(hours).tz_convert(config["site"]["timezone"]).year
+    it_kw = data_center.it_capacity_kw(np.asarray(year))
+    pue = table["data_center_kw"].to_numpy() / it_kw
+    check(table["data_center_kw"].notna().all() and pue.min() >= 1.09 - 1e-6 and pue.max() < 2.0,
+          f"data_center_kw = formula at IT capacity: PUE {pue.min():.3f}..{pue.max():.3f} "
+          f"(1.09 = free cooling, no chiller)")
+    check((table["total_kw"] - table["town_kw"] - table["data_center_kw"]).abs().max() < 0.011,
+          "total_kw = town_kw + data_center_kw")
 
     dst = ercot_days[ercot_days["quarter_hours"] != 96]
     dst_dates = sorted(dst["date"].unique())
@@ -758,7 +768,12 @@ def main(argv: list[str] | None = None) -> None:
     table[WEATHER_COLUMNS] = weather.round(2)
     table["houses_kw"] = houses_kw.round(2)
     table["business_kw"] = facilities_kw.sum(axis=1).round(2)
-    table["total_kw"] = (table["houses_kw"] + table["business_kw"]).round(2)
+    table["town_kw"] = (table["houses_kw"] + table["business_kw"]).round(2)
+    # The data center is CALCULATED from the (rounded) temperature and the year's IT
+    # capacity (virtual_city_engine/data_center.py), not measured.
+    it_kw = data_center.it_capacity_kw(np.asarray(hours.tz_convert(tz).year))
+    table["data_center_kw"] = np.round(data_center.power_kw(table["temp_c"].to_numpy(), it_kw)["total_kw"], 2)
+    table["total_kw"] = (table["town_kw"] + table["data_center_kw"]).round(2)
     table = table[OUTPUT_COLUMNS].reset_index(drop=True)
 
     print("6/7 Checks")
