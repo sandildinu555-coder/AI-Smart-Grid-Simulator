@@ -1,10 +1,10 @@
 """The simulation clock: real dates, US Central time (Houston), daylight saving."""
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from smart_grid.core.clock import SimulationClock
+from smart_grid.core.clock import SimulationClock, short_zone_name
 
 
 def test_starts_at_the_given_local_time():
@@ -86,3 +86,30 @@ def test_the_clock_stays_inside_the_replayed_data():
     assert clock.paused                     # time stops at the end of the data
     clock.jump_to(datetime(2021, 6, 1, 12, 0))
     assert clock.now.replace(tzinfo=None) == datetime(2022, 1, 1, 0, 0)
+
+
+def test_restart_moves_the_start_and_the_limits():
+    clock = SimulationClock("2022-01-01 00:00", earliest="2022-01-01 00:00", latest="2024-12-31 23:59")
+    clock.faster()
+    clock.paused = True
+    clock.restart(datetime(2026, 11, 25, 18, 0, tzinfo=timezone.utc))     # LIVE: no limits
+    assert clock.now_utc == datetime(2026, 11, 25, 18, 0, tzinfo=timezone.utc)
+    assert clock.latest_utc is None and clock.earliest_utc is None
+    assert clock.speed == 60 and not clock.paused                         # back to the defaults
+    clock.update(60.0)
+    clock.reset()                                                         # RESET: this new start
+    assert clock.now_utc == datetime(2026, 11, 25, 18, 0, tzinfo=timezone.utc)
+
+
+def test_at_latest_once_the_end_is_reached():
+    clock = SimulationClock("2024-12-31 22:00", latest="2024-12-31 23:00")
+    assert not clock.at_latest
+    clock.update(3600.0)
+    assert clock.at_latest and clock.paused
+
+
+def test_short_zone_names():
+    windows = timezone(timedelta(hours=-5), "Eastern Standard Time")     # what Windows reports
+    assert short_zone_name(datetime(2026, 11, 25, tzinfo=windows)) == "EST"
+    assert short_zone_name(datetime(2026, 7, 1, tzinfo=SimulationClock().zone)) == "CDT"
+    assert short_zone_name(datetime(2026, 7, 1, tzinfo=timezone(timedelta(hours=5, minutes=30)))) == "UTC+05:30"

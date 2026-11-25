@@ -1,4 +1,4 @@
-"""Where the town is, and when the simulation starts. Read from config/city.yaml.
+"""Where the town is, and where REPLAY starts. Read from config/city.yaml.
 
 Engine side: never imports Pygame.
 """
@@ -50,9 +50,9 @@ def load_site(path=CITY_CONFIG):
     )
 
 
-def load_start_time(path=CITY_CONFIG):
-    """The simulation's start as a timezone-aware local datetime."""
+def load_replay_start(path=CITY_CONFIG):
+    """Where REPLAY starts (simulation.replay_start) as a timezone-aware Houston datetime."""
     data = _read(path)
     zone = ZoneInfo(data["site"]["timezone"])
-    start = datetime.fromisoformat(str(data["simulation"]["start"]))
+    start = datetime.fromisoformat(str(data["simulation"]["replay_start"]))
     return start.replace(tzinfo=zone) if start.tzinfo is None else start.astimezone(zone)

@@ -31,13 +31,20 @@ def test_the_app_starts_and_runs_for_a_second():
 
 @pytest.mark.skipif(not DATASET_CSV.exists() or not DEMAND_MODEL.exists(),
                     reason="needs the dataset and the demand model (scripts/build_dataset.py, train_demand.py)")
-def test_the_app_runs_on_a_year_of_analog_days():
-    result = run_app("--weather", "analog", "--view", "control")
+def test_live_mode_runs_on_analog_days_for_comparison():
+    result = run_app("--mode", "live", "--generator", "analog", "--view", "control")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.skipif(not DATASET_CSV.exists() or not DEMAND_MODEL.exists() or not WEATHER_LSTM.exists(),
                     reason="needs the dataset, the demand model and the LSTM (scripts/train_weather.py)")
-def test_the_app_runs_on_a_year_from_the_lstm():
-    result = run_app("--weather", "lstm", "--view", "control")
+def test_live_mode_runs_on_the_weather_lstm():
+    result = run_app("--mode", "live", "--view", "control")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(not DATASET_CSV.exists(), reason="build the dataset first: python scripts/build_dataset.py")
+def test_the_inspector_draws_a_house_tile_and_the_data_center():
+    for building in ("homes_09", "data_center"):
+        result = run_app("--select", building, "--start", "2024-06-08 13:00")
+        assert result.returncode == 0, result.stdout + result.stderr

@@ -319,6 +319,10 @@ class VirtualCityEngine:
     # ------------------------------------------------------------------ time
 
     def _clamp(self, hour):
+        """Replay can only show hours the dataset has, so it stays inside them.
+        Generate mode makes weather for any year (LIVE runs on today's date)."""
+        if self.mode != "replay":
+            return hour
         return min(max(hour, self.table.index[0]), self.table.index[-1])
 
     def step(self) -> CityState:

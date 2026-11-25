@@ -47,16 +47,29 @@ def settings(path=DEFAULT_CONFIG) -> dict:
 
 def it_capacity_kw(year):
     """The servers' power in a (Houston calendar) year, kW. One year -> float;
-    an array of years -> array. A year not in the config is an error."""
+    an array of years -> array.
+
+    A year after the last one in the config keeps the last year's capacity
+    (LIVE mode runs on the laptop's clock, so 2027 must work without a new
+    config line). A year before the first one, or a gap, is still an error:
+    the data center didn't exist yet, so there is nothing sensible to return.
+    """
     capacity = {int(y): float(kw) for y, kw in settings()["it_capacity_kw_by_year"].items()}
+    last = max(capacity)
+
+    def lookup(y):
+        y = int(y)
+        if y > last:
+            return capacity[last]                      # no plan past the last year: hold it
+        if y not in capacity:
+            raise KeyError(f"no data center capacity for year {y} in config/city.yaml "
+                           f"(data_center.it_capacity_kw_by_year has {sorted(capacity)})")
+        return capacity[y]
+
     years = np.asarray(year)
-    missing = sorted({int(y) for y in np.unique(years)} - capacity.keys())
-    if missing:
-        raise KeyError(f"no data center capacity for year(s) {missing} in config/city.yaml "
-                       f"(data_center.it_capacity_kw_by_year has {sorted(capacity)})")
     if years.ndim == 0:
-        return capacity[int(years)]
-    return np.array([capacity[int(y)] for y in years.ravel()]).reshape(years.shape)
+        return lookup(years)
+    return np.array([lookup(y) for y in years.ravel()]).reshape(years.shape)
 
 
 def cooling_cop(temp_c):

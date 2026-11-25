@@ -347,14 +347,14 @@ def _make_house_columns(spec):
 
     columns = [[] for _ in range(across)]
 
-    # Number them row by row, like reading a page: Homes 01..05 is the first row.
+    # Number them row by row, like reading a page: Home set 1..5 is the first row.
     number = 1
     for j in range(down):
         for i in range(across):
             columns[i].append(
                 HouseTile(
                     id=f"homes_{number:02d}",
-                    name=f"Homes {number:02d}",
+                    name=f"Home set {number}",
                     tile=(origin_col + i * pitch_col, origin_row + j * pitch_row),
                     size=size,
                     homes=spec["homes_per_tile"],

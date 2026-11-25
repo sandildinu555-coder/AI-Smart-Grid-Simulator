@@ -20,10 +20,11 @@ site:
   elevation_m: 15
   timezone: America/Chicago
 
-# Where the simulation clock starts (local time). Summer solstice 2024, the
-# dataset's test year, just before dawn: the sun rises at 06:22 CDT.
+# Where REPLAY starts (Houston local time): the first hour of the Dream City
+# dataset. The app opens here, and pressing REPLAY always comes back here
+# (the start of the recorded history). LIVE starts at the laptop's clock instead.
 simulation:
-  start: "2024-06-21 05:30"
+  replay_start: "2022-01-01 00:00"
 
 # How the live weather behaves between the hourly values the engine supplies,
 # and when a Control Panel slider overrides one of them.

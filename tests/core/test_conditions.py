@@ -235,3 +235,13 @@ def test_broken_cloud_sunlight_averages_to_kasten_czeplak(weather):
     shaded = c.dhi
     assert 0.5 * sunny + 0.5 * shaded == pytest.approx(c.ghi_clear * (1 - 0.75 * 0.5 ** 3.4), rel=0.01)
     assert sunny > c.ghi_clear                      # "cloud enhancement" in the gaps
+
+
+def test_reset_puts_every_slider_back_to_auto():
+    from smart_grid.core.conditions import SLIDERS, WeatherControls
+    controls = WeatherControls()
+    for name in SLIDERS:
+        controls.set(name, 70)
+    assert not controls.all_auto
+    controls.reset()
+    assert controls.all_auto and all(controls.is_auto(name) for name in SLIDERS)

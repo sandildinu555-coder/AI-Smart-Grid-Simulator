@@ -194,6 +194,15 @@ class WeatherControls:
     def is_auto(self, name):
         return getattr(self, name) is None
 
+    def reset(self):
+        """Every slider back to AUTO (the Control Panel's RESET TO REALISTIC)."""
+        for name in SLIDERS:
+            setattr(self, name, None)
+
+    @property
+    def all_auto(self):
+        return all(getattr(self, name) is None for name in SLIDERS)
+
 
 @dataclass(frozen=True)
 class Conditions:

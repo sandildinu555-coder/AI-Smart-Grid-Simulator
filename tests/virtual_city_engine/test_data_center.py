@@ -57,11 +57,17 @@ def test_the_parts_add_up_to_the_total():
     assert r["pue"] == pytest.approx(r["total_kw"] / r["it_kw"])
 
 
-def test_capacity_by_year_and_a_missing_year_is_an_error():
+def test_capacity_by_year_and_a_year_before_the_data_center_is_an_error():
     assert it_capacity_kw(2022) == 10_000 and it_capacity_kw(2024) == 20_000
     np.testing.assert_array_equal(it_capacity_kw(np.array([2023, 2026])), [15_000, 30_000])
-    with pytest.raises(KeyError, match="2031"):
-        it_capacity_kw(2031)
+    with pytest.raises(KeyError, match="2021"):
+        it_capacity_kw(2021)
+
+
+def test_years_after_the_config_keep_the_last_years_capacity():
+    # LIVE mode runs on the laptop's clock: 2027 has no config line, so it holds 2026's.
+    assert it_capacity_kw(2027) == it_capacity_kw(2026) == 30_000
+    np.testing.assert_array_equal(it_capacity_kw(np.array([2026, 2027, 2031])), [30_000] * 3)
 
 
 def test_every_number_comes_from_the_config():

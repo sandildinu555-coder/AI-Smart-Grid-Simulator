@@ -80,7 +80,7 @@ def test_city_network_is_radial(city):
 
 
 def test_cutting_a_feeder_drops_its_whole_column_of_homes(city):
-    # feeder_1 drops down the first column: Homes 01, 06, 11, 16.
+    # feeder_1 drops down the first column: Home sets 1, 6, 11, 16.
     reachable = city.network.reachable_from(
         "substation", open_lines=[("feeder_1", "homes_01")]
     )

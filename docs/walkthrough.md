@@ -307,7 +307,7 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
 1. **Analog days** (the baseline, `weather_generator.py`): a new year stitched from real training days.
 2. **An LSTM** (`weather_lstm.py`): predicts a probability distribution for the next hour, samples it, and feeds the sample back in.
 
-`weather_statistics.py` judges them, and `scripts/train_weather.py` trains and judges them. In the app, the Control Panel's **REAL / ANALOG / LSTM** switch picks the engine's weather.
+`weather_statistics.py` judges them, and `scripts/train_weather.py` trains and judges them. In the app, LIVE mode runs on the LSTM's weather (`--generator analog` for the baseline). *(Update, 25 Nov 2026: the REAL / ANALOG / LSTM buttons were replaced by the REPLAY / LIVE / SCENARIO modes; see docs/decisions.md.)*
 
 **The key math, in plain words.**
 
@@ -363,7 +363,7 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
 - `GeneratedWeather` wraps either generator. It makes one Houston calendar year at a time (seed + year, so the same seed always gives the same years), plus a lead week, because the demand model looks back 168 hours.
 - It replays a generated year exactly like a real one (`ReplayWeather`).
 - Demand comes from the demand model, and the facilities split their total by their training-years shares.
-- The Control Panel's REAL / ANALOG / LSTM buttons pick the weather; `python app.py --weather analog` (or `lstm`) starts that way. A preset (a real moment) switches back to REAL.
+- Since 25 Nov 2026 the Control Panel's LIVE mode uses generate mode on the LSTM (`python app.py --mode live`; `--generator analog` for the baseline). REPLAY is the recorded hours. The engine no longer keeps generate mode inside 2022-2024, so LIVE can run on today's date.
 
 **Read, in order:**
 1. `virtual_city_engine/weather_generator.py`, in this order:
@@ -388,7 +388,7 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
    - `LSTMWeatherGenerator.generate_many`.
 3. `virtual_city_engine/weather_statistics.py`: the docstring (why statistics), `climate_statistics`, `annual_comparison`.
 4. `scripts/train_weather.py`: the protocol in the docstring, `judge`, `main`.
-5. `engine.py`: `use_generator`, `_base_history`, `_compute` (the generate branch). Then `app.py`: `switch_weather` and `prepare_year`. Then `ui/control_panel.py`: the REAL / ANALOG / LSTM buttons.
+5. `engine.py`: `use_generator`, `_base_history`, `_compute` (the generate branch). Then `virtual_city_engine/modes.py`: `ModeController.start_live` and `_prepare_year` (they replaced `app.py`'s `switch_weather` and `prepare_year`). Then `ui/control_panel.py`: the mode buttons.
 
 **Results.** The full run takes 12.6 minutes: `python scripts/train_weather.py`. All numbers are in `docs/figures/step5_weather_scores.json`.
 

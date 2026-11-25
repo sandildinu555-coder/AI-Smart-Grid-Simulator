@@ -13,6 +13,18 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
+def short_zone_name(moment):
+    """A time zone's abbreviation for an aware datetime: 'CDT' stays 'CDT'.
+
+    Windows names the laptop's zone in full ('Eastern Standard Time'), so a
+    name with spaces becomes its initials ('EST'). Other names, such as
+    '+0530', are kept as they are."""
+    name = moment.tzname() or ""
+    if " " in name:
+        return "".join(word[0] for word in name.split() if word[0].isalpha()).upper()
+    return name
+
+
 class SimulationClock:
     # Simulated seconds per real second. 60x: 1 real minute = 1 sim hour.
     SPEEDS = (1, 10, 60, 600, 3600)
@@ -108,6 +120,24 @@ class SimulationClock:
     def reset(self):
         """Back to the start time (keeps speed and pause)."""
         self.elapsed_seconds = 0.0
+
+    def restart(self, start, earliest=None, latest=None):
+        """Start over from a new moment, with new limits (None = no limit), at the
+        default speed and running. Used when the app changes mode: REPLAY restarts
+        at the first recorded hour inside the data, LIVE at the laptop's clock with
+        no limits. RESET then comes back to this new start."""
+        self.start_utc = self._to_utc(start)
+        self.earliest_utc = self._to_utc(earliest) if earliest is not None else None
+        self.latest_utc = self._to_utc(latest) if latest is not None else None
+        self.elapsed_seconds = 0.0
+        self.speed_index = self.SPEEDS.index(self.DEFAULT_SPEED)
+        self.paused = False
+        self._keep_in_range()
+
+    @property
+    def at_latest(self):
+        """True once the clock has reached its latest moment (the end of the data)."""
+        return self.latest_utc is not None and self.now_utc >= self.latest_utc
 
     def jump_to(self, local_time):
         """Set the clock to a local wall-clock time (naive = local zone)."""

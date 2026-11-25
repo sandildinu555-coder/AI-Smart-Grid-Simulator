@@ -40,9 +40,9 @@ The Dream City dataset: three real years (2022-2024) of hourly Houston weather (
 
 Three tabs at the top:
 
-- City: animated, with day and night. 1 real minute = 1 sim hour. Click a house tile to see its live power use.
+- City: animated, with day and night. 1 real minute = 1 sim hour. Click a house tile to see its live power use. Scroll to zoom; no time controls here.
 - Graphs: supply vs demand, frequency, reactor output, flywheel speed, battery charge.
-- Control Panel: live mode to change current conditions, and scenario mode to pick a date and time and set sliders for cloud, rain, wind and temperature (0–100).
+- Control Panel: three modes, REPLAY | LIVE | SCENARIO. REPLAY (default) plays the recorded 2022-2024 data from 1 Jan 2022, with no sliders. LIVE starts at the laptop's clock on LSTM weather, with sliders for cloud, rain, wind and temperature (0–100). SCENARIO is coming soon.
 
 Tech: Python and Pygame, all in one language. The simulation engine and the Pygame drawing code stay in separate files, so a web front end (FastAPI) could replace Pygame later without touching the engine. SQLite logs history later.
 
@@ -214,10 +214,12 @@ Smart Grid Simulator/
 
 Three tabs at the top: City, Graphs, Control Panel.
 
-- City: animated day and night; click a house tile (100 homes) to see live power use, solar output and whether heating or cooling is on.
+- City: animated day and night; click a house tile (100 homes) to see its homes, electricity demand, solar generation, panel size, sky above and size factor. Scroll-wheel zoom; time is controlled only from the Control Panel.
 - Graphs: supply vs demand over time, frequency, reactor output, flywheel speed, battery charge, data center load.
-- Control Panel, live mode: sliders for cloud, rain, wind, temperature (0–100) change conditions now; the city must react realistically.
-- Control Panel, scenario mode: pick a date and time, set the sliders, and trigger events (house fire, building collapse, data center trip, cyber attack with fake meter data).
+- Control Panel has three modes, in this order: REPLAY | LIVE | SCENARIO. PAUSE, −, speed, + and RESET work in REPLAY and LIVE. The logic is in `src/smart_grid/virtual_city_engine/modes.py`.
+- REPLAY (default): recorded weather and electricity plus the data center formula. Starts at `simulation.replay_start` (2022-01-01 00:00 Houston), and pressing REPLAY always restarts there. No weather sliders. Pauses at the end of the data ("End of recorded data.").
+- LIVE: starts at the laptop's clock (shown in its own zone, with Houston's time beside it). Weather from the weather LSTM, electricity from the demand model plus the data center formula. Sliders for cloud, rain, wind and temperature (0–100) override the weather until AUTO or RESET TO REALISTIC; the city must react realistically. `python app.py --mode live --generator analog` uses analog days instead, for comparisons.
+- SCENARIO (coming soon, shown disabled): pick a date and time, set the sliders, and trigger events (house fire, building collapse, data center trip, cyber attack with fake meter data).
 
 ### Tech stack
 

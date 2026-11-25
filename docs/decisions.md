@@ -734,3 +734,52 @@ All numbers are in `docs/figures/step5_weather_scores.json`; the figures are `do
 - **Flat server load.** The servers are at 100 % all hours. There is no inference/training split yet, so there is nothing for the brain to shift until that is added.
 - **Optimistic in mild weather.** Just above the free-cooling line the formula's COP is very large (34 kW of cooling for 10 MW at 13.5 °C), whereas real chillers top out around COP 10–15. It was kept because it makes PUE continuous and never falling. A COP cap would add a jump at the free-cooling line.
 - **25 and 30 MW for 2025–2026 extend the brief's "20 MW from year 3".** Those years aren't used yet. CLAUDE.md was updated to match the config.
+
+## 2026-11-25 · Control Panel cleanup: REPLAY | LIVE | SCENARIO
+
+**Why:** the city is a test bench for the grid brain, so it should be simple. There is one place to control time (the Control Panel), and one clear choice of where the numbers come from.
+
+**What changed:**
+- **City tab:**
+  - removed the CONTROLS popup (month/day jumps, pause, speed, cloud ±, reset) and the zoom − / + buttons;
+  - scroll-wheel zoom and the zoom label stay.
+- **Inspector:**
+  - the title is the building's name. House tiles are now named "Home set 1" to "Home set 20" (ids `homes_01`… are unchanged);
+  - each item is a bullet label with its value on the next line, in full words;
+  - house tiles show: number of homes, electricity demand, solar generation, panel size, sky above and size factor. Shed tier, net, panel temperature and roofs are gone;
+  - the panel is wider (275 px), so the map is 80 px narrower.
+- **Control Panel:**
+  - three modes, in this order: REPLAY | LIVE | SCENARIO;
+  - the REAL / ANALOG / LSTM buttons are gone;
+  - `AnalogDaysGenerator` stays (the baseline in `scripts/train_weather.py`), and `python app.py --mode live --generator analog` runs LIVE on it for comparisons.
+- **REPLAY** (the default):
+  - recorded weather and electricity plus the data center formula;
+  - starts at `config/city.yaml` `simulation.replay_start` = 2022-01-01 00:00 Houston, the first hour of the dataset. This key replaced `simulation.start`;
+  - pressing REPLAY always restarts from there;
+  - no sliders;
+  - at the end of the data the clock pauses at 2024-12-31 23:59:59, the end of the last recorded hour (23:00–24:00), and the app says "End of recorded data."
+- **LIVE:**
+  - starts at `datetime.now()`, with no time limits;
+  - the weather is a generated year from the weather LSTM, written the first time the clock enters that year (about 6 s);
+  - demand comes from the demand model, plus the data center formula;
+  - sliders override the weather until each one's AUTO button or RESET TO REALISTIC.
+- **SCENARIO:** drawn greyed out with "coming soon". Its date pickers and presets are kept in `ui/control_panel.py`.
+- **The mode logic** moved out of `app.py` into the engine-side `virtual_city_engine/modes.py` (`ModeController`):
+  - it owns the clock;
+  - it turns sliders into engine overrides;
+  - it writes LIVE's year;
+  - it is tested without a window (`tests/virtual_city_engine/test_modes.py`).
+
+**Engine changes LIVE needed:**
+- `VirtualCityEngine._clamp` keeps only replay mode inside the dataset. Generate mode can be any year.
+- `data_center.it_capacity_kw`: a year after the last configured one (2026) keeps the last capacity, so LIVE in 2027 doesn't crash. A year before the first is still an error, because the data center didn't exist yet.
+- `SimulationClock.restart(start, earliest, latest)` changes mode, and RESET then returns to that mode's start.
+
+**Time zones:**
+- LIVE shows the laptop's local time, because "now" is the user's now. A small "Houston: 13:24 CST" sits beside it, because the sun, the sky and the data are Houston's, and the engine works in UTC.
+- Windows reports zone names in full ("Eastern Standard Time"), so `short_zone_name` shortens a name with spaces to its initials ("EST") instead of adding a dependency.
+
+**Flags:**
+- **LIVE uses the LSTM even though analog days won the weather judge** (2024: analog days matched 10 of 17 statistics, the LSTM 5). The LSTM is too dry. This was Sandil's choice for LIVE; `--generator analog` keeps the comparison one flag away.
+- **A LIVE moment is generated weather, not a forecast for today.** The LSTM writes a plausible Houston year; it doesn't know today's real weather.
+- **dP in LIVE is about −17 MW,** with 30 MW of servers in 2026 against the 15 MW reactor placeholder. That's the same gap as before, only bigger. It is the grid brain's job.
