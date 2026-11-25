@@ -864,10 +864,38 @@ The mean steps up every year with the data center's New Year growth (10 → 15 �
 
 **Findings:**
 - **The trap is real.** Every level model is biased low by 1.2–3.5 MW all through 2024, while every change model beats the seasonal naive.
-- **The validation months picked the wrong model.** `boosting_level` wins Nov–Dec 2023 but is 6th of 7 on 2024. Those months contain no New Year step, so they cannot show the trap. The validation set has to look like what the model will face. **Open: Sandil decides at the stage 2 STOP how to choose the winner.**
+- **The validation months picked the wrong model.** `boosting_level` wins Nov–Dec 2023 but is 6th of 7 on 2024. Those months contain no New Year step, so they cannot show the trap. The validation set has to look like what the model will face. Fixed in stage 2b (below).
 - **The LSTM lost to the MLP and to boosting,** in both versions. About 660 training days is little data for a seq2seq net.
 - **`boosting_change` learned the New Year jump from its single example,** January 2023, through the day-of-year features. That is why it is close even in the first week of 2024. One example is thin evidence: it works only because the data center really does grow every January.
 
 **Flags:**
 - **One seed per model:** small gaps between the neural nets may not be real.
 - **The forecasts are synthetic** (see stage 1), and the demand is smooth ERCOT model output, so real errors would be bigger.
+
+## 2026-11-25 · Grid brain, stage 2b: a New Year backtest chooses the winner
+
+**Why:** the validation months alone picked `boosting_level`, 6th of 7 on 2024, because Nov–Dec 2023 holds no New Year step. The fix had to come from a better validation, not from a peek at 2024. Sandil chose a backtest.
+
+**What:**
+- **The backtest is the same setup one year earlier** (`config/brain.yaml`, `nuclear_forecast.backtest:`). Each contestant is trained again, from scratch, on 8 Jan – 31 Oct 2022, stopped early on Nov–Dec 2022, and scored on Jan–Feb 2023. Those months hold the data center's 10 → 15 MW step, the same kind of surprise 2024 brings.
+- **The winner is the lowest mean of the validation MAE and the backtest MAE.** No 2024 data is used for any choice.
+
+**Result (MW):**
+
+| Contestant | Validation, Nov–Dec 2023 | Backtest, Jan–Feb 2023 | Mean (picks) | 2024 (judged once) |
+| --- | --- | --- | --- | --- |
+| seasonal naive | 1.28 | 1.80 | 1.54 | 1.33 |
+| boosting, level | 0.38 | 2.03 | 1.21 | 1.63 |
+| **boosting, change (winner)** | 0.61 | **1.38** | **0.99** | 0.69 |
+| MLP, level | 0.43 | 1.93 | 1.18 | 1.28 |
+| MLP, change | 0.43 | 1.66 | 1.04 | **0.55** |
+| LSTM, level | 0.52 | 4.46 | 2.49 | 3.52 |
+| LSTM, change | 0.59 | 2.99 | 1.79 | 0.90 |
+
+- **The winner, `boosting_change`, is 2nd on 2024** (0.69 MW). It is saved as `models/nuclear_forecast.joblib`, because a boosting model is a scikit-learn object.
+- **`mlp_change` is 1st on 2024 (0.55 MW) but 2nd on the mean (1.04 vs 0.99).** That is the honest outcome of choosing before looking. A gap of 0.14 MW between two good models is the price of never peeking.
+- **The backtest MAEs are all higher.** The backtest models learned from 2022 alone (297 days), and nothing in 2022 showed them a New Year jump.
+
+**Flags:**
+- **The backtest holds one New Year.** It caught the trap, but one step is one example.
+- **The backtest doubles the training time:** the whole contest now takes about 7 minutes.

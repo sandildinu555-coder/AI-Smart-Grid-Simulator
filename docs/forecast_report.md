@@ -14,7 +14,9 @@ The code is `src/smart_grid/grid_brain/nuclear_forecast.py`; this report is writ
 ## The protocol
 
 - **Split by time, never shuffled:** train 2022-01-08 → 2023-10-31 (662 forecasts), validation 2023-11-01 → 2023-12-31 (61), test 2024-01-01 → 2024-12-31 (366).
-- **The validation months** stop each model's training early and pick the winner.
+- **The validation months** stop each model's training early.
+- **The New Year backtest** is the same setup one year earlier: each contestant is trained again on 2022-01-08 → 2022-10-31 (stopped early on 2022-11-01 → 2022-12-31) and scored on 2023-01-01 → 2023-02-28, which holds the data center's 10 → 15 MW step.
+- **The winner** has the lowest mean of its validation MAE and its backtest MAE.
 - **2024 is scored once and never chooses** anything.
 - **All numbers are MW**, over every forecast hour (24 per day).
 
@@ -25,17 +27,17 @@ So 2024's level was never seen in training:
 - a model that predicts the **level** can only give back levels like the ones it learned from;
 - a model that predicts the **change vs the same hour last week** needs only last week's level, which has the new data center in it from 8 January on.
 
-## Validation (Nov–Dec 2023): who wins
+## Choosing the winner (no 2024 data)
 
-| Contestant | Validation MAE (MW) | Trained |
-| --- | --- | --- |
-| `seasonal_naive` | 1.281 | nothing to learn, 0.0 s |
-| `boosting_level` **(winner)** | 0.381 | 1218 trees, 15.7 s |
-| `boosting_change` | 0.608 | 893 trees, 7.4 s |
-| `mlp_level` | 0.427 | best epoch 18 of 58, 24.3 s |
-| `mlp_change` | 0.429 | best epoch 23 of 63, 17.5 s |
-| `lstm_level` | 0.518 | best epoch 51 of 91, 58.6 s |
-| `lstm_change` | 0.586 | best epoch 60 of 100, 55.6 s |
+| Contestant | Validation MAE, Nov–Dec 2023 | Backtest MAE, Jan–Feb 2023 | Mean (picks the winner) | Trained |
+| --- | --- | --- | --- | --- |
+| `seasonal_naive` | 1.281 | 1.803 | 1.542 | nothing to learn, 0.0 s |
+| `boosting_level` | 0.381 | 2.030 | 1.205 | 1218 trees, 13.3 s |
+| `boosting_change` **(winner)** | 0.608 | 1.379 | 0.993 | 893 trees, 5.9 s |
+| `mlp_level` | 0.427 | 1.929 | 1.178 | best epoch 18 of 58, 19.0 s |
+| `mlp_change` | 0.429 | 1.656 | 1.043 | best epoch 23 of 63, 12.6 s |
+| `lstm_level` | 0.518 | 4.462 | 2.490 | best epoch 51 of 91, 47.6 s |
+| `lstm_change` | 0.586 | 2.987 | 1.786 | best epoch 60 of 100, 57.5 s |
 
 ## Test (2024): every metric
 
@@ -66,8 +68,9 @@ Under-forecast MAE + over-forecast MAE = MAE.
 
 ## What the numbers say
 
-- **Winner (chosen on validation): `boosting_level`.** It is number 6 of 7 on 2024 (MAE 1.63 MW; the best 2024 MAE is `mlp_change` with 0.55 MW).
-- **The worst single shortfall** for the winner was 7.28 MW, at 2024-12-07 13:00:00-06:00.
+- **Winner (validation + New Year backtest): `boosting_change`.** It is number 2 of 7 on 2024 (MAE 0.69 MW; the best 2024 MAE is `mlp_change` with 0.55 MW).
+- **The validation months alone would have picked `boosting_level`**, number 6 of 7 on 2024 (MAE 1.63 MW): Nov–Dec 2023 holds no New Year step, the backtest does.
+- **The worst single shortfall** for the winner was 5.59 MW, at 2024-12-07 13:00:00-06:00.
 - **Change beats level on 2024.** 3 of 3 change models beat the seasonal naive (0.55–0.90 vs 1.33 MW). Every level model is biased low, by 1.18–3.52 MW: it asks the reactor for too little all year.
 - **The January trap:** in 1–14 January 2024 the boosting models scored 1.85 MW (level) vs 0.81 MW (change). Over the whole of 2024 their bias was -1.51 vs -0.16 MW.
 - **The first week (1–7 January) is special:** 'last week' is still 2023, so the seasonal naive misses by 5.83 MW on average. `boosting_change` misses by 1.06 MW. A change model can only beat that week by having learned, from its single training example (January 2023, through the day-of-year features), that a year starts with a jump. One example is thin evidence: it works here only because the data center really grows every January.
@@ -89,6 +92,6 @@ Under-forecast MAE + over-forecast MAE = MAE.
 ## Caveats
 
 - **One seed per model.** Neural nets on ~660 training days vary from seed to seed; small MAE gaps between them may not be real.
-- **The validation months have no New Year step,** so they can't reveal the January trap. The 2024 table shows whether the choice held up.
+- **The backtest holds one New Year (2023).** It caught the trap, but one step is a single example; a longer history would give more.
 - **The weather forecasts are synthetic:** recorded weather plus a realistic error, sized on the city's side where the brain can't see it.
 - **The city's demand is itself smooth model output** (ERCOT backcasts): real meters would be noisier, so real errors would be bigger.

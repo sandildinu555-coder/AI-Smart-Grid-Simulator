@@ -1,6 +1,6 @@
 """The forecasting contest: who predicts tomorrow's nuclear need best? (brain side)
 
-    python scripts/train_forecaster.py            (about 4 minutes)
+    python scripts/train_forecaster.py            (about 7 minutes)
     python scripts/train_forecaster.py --quick    (tiny settings, for a smoke test)
 
 The honest protocol (the same as scripts/train_demand.py):
@@ -10,10 +10,14 @@ The honest protocol (the same as scripts/train_demand.py):
   2. Split by time, never shuffled (config/brain.yaml): train 8 Jan 2022 -
      31 Oct 2023, validation Nov-Dec 2023, test 2024.
   3. Train the 7 contestants on train. The validation months stop the
-     training early and, at the end, pick the winner.
-  4. The winner = the lowest validation MAE. 2024 never chooses.
-  5. Score every contestant ONCE on 2024, with every metric.
-  6. Save the winner (models/nuclear_forecast.pt or .joblib, + .json), three
+     training early.
+  4. The New Year backtest: the same setup one year earlier. Train each
+     contestant again on 2022 only and score it on Jan-Feb 2023, which holds
+     the data center's 10 -> 15 MW step (the thing 2024 will throw at it).
+  5. The winner = the lowest mean of the validation MAE and the backtest MAE.
+     2024 never chooses.
+  6. Score every contestant ONCE on 2024, with every metric.
+  7. Save the winner (models/nuclear_forecast.pt or .joblib, + .json), three
      figures (docs/figures/forecast/) and the report (docs/forecast_report.md).
 
 Brain side: reads only data_for_brain/ and config/brain.yaml.
@@ -68,15 +72,19 @@ def colour(model) -> str:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def run_contest(config: dict, log: pd.DataFrame, forecast: pd.DataFrame, say=print):
-    """Train the 7 contestants on train (early stopping on validation) and
-    score each on validation and on 2024. Returns (models, parts, results)."""
+    """Train the 7 contestants on train (early stopping on validation), run the
+    New Year backtest, and score each on validation, the backtest and 2024.
+    Returns (models, parts, results); `models` are the ones trained on train."""
     nf = config["nuclear_forecast"]
     zone = config["site"]["timezone"]
     samples = build_samples(log, forecast, nf["history_hours"], nf["horizon_hours"])
     parts = split_samples(samples, nf["split"], zone)
-    say("Forecasts per part: " + ", ".join(f"{name} {len(s)}" for name, s in parts.items()))
+    bt = nf["backtest"]
+    back = split_samples(samples, {k: bt[k] for k in ("train", "validation", "score")}, zone)
+    say("Forecasts per part: " + ", ".join(f"{name} {len(s)}" for name, s in parts.items())
+        + "  |  backtest: " + ", ".join(f"{name} {len(s)}" for name, s in back.items()))
     models, results = [], {}
-    for model in make_contestants(config):
+    for model, rehearsal in zip(make_contestants(config), make_contestants(config)):
         started = time.perf_counter()
         model.fit(parts["train"], parts["validation"])
         seconds = time.perf_counter() - started
@@ -85,19 +93,30 @@ def run_contest(config: dict, log: pd.DataFrame, forecast: pd.DataFrame, say=pri
             s = parts[part]
             january = nf["january_check"] if part == "test" else None
             scores[part] = scorecard(s.actual, model.predict(s), s.target_utc, zone, january=january)
+        # WHY a second, fresh copy: the backtest must not know anything after
+        # 2022, so it is trained from scratch on 2022 alone.
+        rehearsal.fit(back["train"], back["validation"])
+        s = back["score"]
+        scores["backtest"] = scorecard(s.actual, rehearsal.predict(s), s.target_utc, zone,
+                                       january=bt["january_check"])
         info = {k: v for k, v in getattr(model, "info", {}).items()}
         results[model.name] = {"family": model.family, "target": model.target, "train_seconds": round(seconds, 1),
-                               "info": info, **scores}
-        say(f"  {model.name:<16} validation MAE {scores['validation']['mae'] / 1000:6.3f} MW   "
-            f"2024 MAE {scores['test']['mae'] / 1000:6.3f} MW   ({seconds:5.1f} s)")
+                               "info": info, **scores,
+                               "selection_mae": (scores["validation"]["mae"] + scores["backtest"]["mae"]) / 2}
+        say(f"  {model.name:<16} validation {scores['validation']['mae'] / 1000:6.3f}   "
+            f"backtest {scores['backtest']['mae'] / 1000:6.3f}   2024 {scores['test']['mae'] / 1000:6.3f} MW MAE   "
+            f"({seconds:5.1f} s)")
         models.append(model)
     return models, parts, results
 
 
 def pick_winner(results: dict) -> str:
-    """The contestant with the lowest VALIDATION MAE. WHY not the 2024 score:
-    choosing on the test year would make its score a peek, not a test."""
-    return min(results, key=lambda name: results[name]["validation"]["mae"])
+    """The contestant with the lowest mean of its validation MAE (Nov-Dec 2023)
+    and its New Year backtest MAE (Jan-Feb 2023).
+    WHY not the 2024 score: choosing on the test year would make its score a
+    peek, not a test. WHY the backtest too: the validation months alone hold
+    no New Year step, and they picked a model that fails 2024."""
+    return min(results, key=lambda name: results[name]["selection_mae"])
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -263,7 +282,12 @@ def write_report(path: Path, results: dict, winner: str, parts: dict, config: di
         f"- **Split by time, never shuffled:** train {nf['split']['train'][0]} → {nf['split']['train'][1]} "
         f"({len(parts['train'])} forecasts), validation {nf['split']['validation'][0]} → {nf['split']['validation'][1]} "
         f"({len(parts['validation'])}), test {nf['split']['test'][0]} → {nf['split']['test'][1]} ({len(parts['test'])}).",
-        "- **The validation months** stop each model's training early and pick the winner.",
+        "- **The validation months** stop each model's training early.",
+        f"- **The New Year backtest** is the same setup one year earlier: each contestant is trained again on "
+        f"{nf['backtest']['train'][0]} → {nf['backtest']['train'][1]} (stopped early on "
+        f"{nf['backtest']['validation'][0]} → {nf['backtest']['validation'][1]}) and scored on "
+        f"{nf['backtest']['score'][0]} → {nf['backtest']['score'][1]}, which holds the data center's 10 → 15 MW step.",
+        "- **The winner** has the lowest mean of its validation MAE and its backtest MAE.",
         "- **2024 is scored once and never chooses** anything.",
         "- **All numbers are MW**, over every forecast hour (24 per day).",
         "",
@@ -274,10 +298,10 @@ def write_report(path: Path, results: dict, winner: str, parts: dict, config: di
         "- a model that predicts the **level** can only give back levels like the ones it learned from;",
         "- a model that predicts the **change vs the same hour last week** needs only last week's level, which has the new data center in it from 8 January on.",
         "",
-        "## Validation (Nov–Dec 2023): who wins",
+        "## Choosing the winner (no 2024 data)",
         "",
-        "| Contestant | Validation MAE (MW) | Trained |",
-        "| --- | --- | --- |",
+        "| Contestant | Validation MAE, Nov–Dec 2023 | Backtest MAE, Jan–Feb 2023 | Mean (picks the winner) | Trained |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for name in names:
         r = results[name]
@@ -285,7 +309,8 @@ def write_report(path: Path, results: dict, winner: str, parts: dict, config: di
         trained = (f"{info['trees']} trees" if "trees" in info else
                    f"best epoch {info['best_epoch']} of {info['epochs_run']}" if "best_epoch" in info else "nothing to learn")
         star = " **(winner)**" if name == winner else ""
-        lines.append(f"| `{name}`{star} | {mw(r['validation']['mae'], 3)} | {trained}, {r['train_seconds']} s |")
+        lines.append(f"| `{name}`{star} | {mw(r['validation']['mae'], 3)} | {mw(r['backtest']['mae'], 3)} | "
+                     f"{mw(r['selection_mae'], 3)} | {trained}, {r['train_seconds']} s |")
     lines += ["", "## Test (2024): every metric", "",
               "Error = forecast − actual. **Under-forecast** means the plant was asked for too little (the dangerous side).",
               "Under-forecast MAE + over-forecast MAE = MAE.", "",
@@ -301,10 +326,14 @@ def write_report(path: Path, results: dict, winner: str, parts: dict, config: di
         s = results[name]["test"]["season_mae"]
         lines.append(f"| `{name}` | " + " | ".join(mw(s.get(k)) for k in ("winter", "spring", "summer", "fall")) + " |")
     w = results[winner]["test"]
+    validation_only = min(names, key=lambda n: results[n]["validation"]["mae"])
     lines += [
         "", "## What the numbers say", "",
-        f"- **Winner (chosen on validation): `{winner}`.** It is number {rank} of {len(names)} on 2024 "
+        f"- **Winner (validation + New Year backtest): `{winner}`.** It is number {rank} of {len(names)} on 2024 "
         f"(MAE {mw(w['mae'])} MW; the best 2024 MAE is `{best_test}` with {mw(results[best_test]['test']['mae'])} MW).",
+        f"- **The validation months alone would have picked `{validation_only}`**, number "
+        f"{sorted(names, key=lambda n: results[n]['test']['mae']).index(validation_only) + 1} of {len(names)} on 2024 "
+        f"(MAE {mw(results[validation_only]['test']['mae'])} MW): Nov–Dec 2023 holds no New Year step, the backtest does.",
         f"- **The worst single shortfall** for the winner was {mw(w['worst_under'])} MW, at {w['worst_under_at']}.",
         f"- **Change beats level on 2024.** {beaten} of {len(change)} change models beat the seasonal naive "
         f"({mw(min(change_mae))}–{mw(max(change_mae))} vs {mw(naive)} MW). Every level model is biased low, by "
@@ -328,7 +357,7 @@ def write_report(path: Path, results: dict, winner: str, parts: dict, config: di
         "*The first two weeks of 2024: the level model stays at 2023's level, the change model catches up once last week is 2024.*",
         "", "## Caveats", "",
         "- **One seed per model.** Neural nets on ~660 training days vary from seed to seed; small MAE gaps between them may not be real.",
-        "- **The validation months have no New Year step,** so they can't reveal the January trap. The 2024 table shows whether the choice held up.",
+        "- **The backtest holds one New Year (2023).** It caught the trap, but one step is a single example; a longer history would give more.",
         "- **The weather forecasts are synthetic:** recorded weather plus a realistic error, sized on the city's side where the brain can't see it.",
         "- **The city's demand is itself smooth model output** (ERCOT backcasts): real meters would be noisier, so real errors would be bigger.",
         "",
@@ -356,10 +385,12 @@ def main(argv=None) -> int:
     models, parts, results = run_contest(config, log, forecast)
     winner = pick_winner(results)
     by_name = {m.name: m for m in models}
-    print(f"\nWinner (lowest validation MAE): {winner}")
+    print(f"\nWinner (lowest mean of validation and New Year backtest MAE): {winner}")
 
-    report = {"protocol": "train on train, early-stop and pick the winner on validation, score 2024 once",
-              "pick_winner_by": "validation MAE", "split": nf["split"], "history_hours": nf["history_hours"],
+    report = {"protocol": "train on train, early-stop on validation, rehearse on the New Year backtest, "
+                          "pick the winner on validation + backtest, score 2024 once",
+              "pick_winner_by": "mean of validation MAE and New Year backtest MAE", "split": nf["split"],
+              "backtest": nf["backtest"], "history_hours": nf["history_hours"],
               "horizon_hours": nf["horizon_hours"], "quick_settings": args.quick,
               "forecasts": {name: len(s) for name, s in parts.items()},
               "results": {name: {k: v for k, v in r.items()} for name, r in results.items()}}

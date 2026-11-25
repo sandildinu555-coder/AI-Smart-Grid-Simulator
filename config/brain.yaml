@@ -32,9 +32,21 @@ nuclear_forecast:
   # Training starts on 8 Jan 2022 because the first week is needed as history.
   split:
     train: ["2022-01-08", "2023-10-31"]
-    validation: ["2023-11-01", "2023-12-31"]   # stops training early and picks the winner
+    validation: ["2023-11-01", "2023-12-31"]   # stops training early; half of the winner's score
     test: ["2024-01-01", "2024-12-31"]         # judged once; 2024 never chooses
   january_check: ["2024-01-01", "2024-01-14"]  # the first two weeks after the data center's New Year step
+  # The New Year backtest: the same setup one year earlier. Each contestant is
+  # trained again on 2022 only (stopped early on Nov-Dec 2022) and scored on
+  # Jan-Feb 2023, which holds the data center's 10 -> 15 MW step.
+  # WHY: Nov-Dec 2023 contains no New Year step, so on its own it picked a
+  # level model that fails 2024 (docs/decisions.md, stage 2). A validation set
+  # has to look like what the model will face; this one does, and it uses no 2024 data.
+  backtest:
+    train: ["2022-01-08", "2022-10-31"]
+    validation: ["2022-11-01", "2022-12-31"]
+    score: ["2023-01-01", "2023-02-28"]
+    january_check: ["2023-01-01", "2023-01-14"]
+  # The winner: the lowest mean of the two MAEs (validation months and New Year backtest).
   # Standard degree-hour base temperatures: below 18 C buildings heat, above 24 C they cool.
   # (Building physics every utility uses for load forecasting, not the city's model.)
   heating_below_c: 18.0

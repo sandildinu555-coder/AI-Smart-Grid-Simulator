@@ -39,7 +39,7 @@ python app.py
 | `python scripts/train_demand.py` | retrains the demand model into `models/` |
 | `python scripts/train_weather.py` | retrains the LSTM weather generator into `models/` and judges both generators against 2024 |
 | `python scripts/export_meter_log.py` | writes the grid brain's only data, `data_for_brain/`: meter log, area meters, day-ahead weather forecasts (~5 min) |
-| `python scripts/train_forecaster.py` | the grid brain's forecasting contest: trains 7 models, saves the winner to `models/`, writes `docs/forecast_report.md` (~4 min) |
+| `python scripts/train_forecaster.py` | the grid brain's forecasting contest: trains 7 models, saves the winner to `models/`, writes `docs/forecast_report.md` (~7 min) |
 | `pytest` | runs every test |
 
 ## The three modes (Control Panel tab)
