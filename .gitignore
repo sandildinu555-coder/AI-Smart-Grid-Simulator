@@ -15,6 +15,10 @@ __pycache__/
 data_for_city/raw/
 data_for_city/processed/
 
-# Trained models (CLAUDE.md rule 5): rebuilt by scripts/train_demand.py and
-# scripts/train_weather.py, never committed.
+# Trained models (CLAUDE.md rule 5): rebuilt by scripts/train_demand.py,
+# scripts/train_weather.py and scripts/train_forecaster.py, never committed.
 models/
+
+# The grid brain's data: its meter log, area meters and weather forecasts.
+# Rebuilt from the dataset by scripts/export_meter_log.py, never committed.
+data_for_brain/

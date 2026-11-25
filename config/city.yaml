@@ -60,6 +60,32 @@ weather:
   cloud_speed_factor: 1.5     # clouds move ~1.5x faster than the surface wind
   tile_size_m: 100            # one map tile is about 100 m
 
+# The weather service (world side, src/smart_grid/virtual_city_engine/weather_service.py).
+# Every day at issue_hour_local (Houston time) it issues a day-ahead forecast for
+# the next hours_ahead hours = the recorded weather + a realistic forecast error.
+# The grid brain only ever sees these forecasts (data_for_brain/weather_forecast.csv),
+# never the weather to come, and it never reads this file: the error sizes are
+# the world's secret, the brain can only measure them from its own history.
+weather_forecast:
+  issue_hour_local: 0
+  hours_ahead: 24
+  seed: 2030                 # same seed = the same forecast for every day, every run
+  # ASSUMPTION: forecast errors last for hours (a front that arrives 3 h early
+  # is wrong for many hours in a row), so each forecast's error is a smooth
+  # random path with this hour-to-hour correlation (decorrelates over ~10 h).
+  persistence: 0.9
+  # Standard deviation of the error at lead hour 0 and at the last lead hour
+  # (23); it grows in a straight line between, because the further ahead, the
+  # less a forecast knows. All ASSUMPTIONs, sized to typical published
+  # day-ahead accuracy:
+  error_sd:
+    temp_c: [0.6, 1.8]            # ASSUMPTION: day-ahead hourly temperature is usually within 1-2 C
+    humidity_pct: [3.0, 8.0]      # ASSUMPTION: relative humidity within a few to ~10 points by day 1
+    wind_m_s: [0.5, 1.5]          # ASSUMPTION: 10 m wind speed errors of ~1-2 m/s by day 1
+    cloud_pct: [10.0, 28.0]       # ASSUMPTION: cloud is among the hardest things to forecast: 20-35 points by day 1
+    clear_sky_index: [0.10, 0.25] # ASSUMPTION: sunlight / clear-sky sunlight; ~20-40 % errors at midday by day 1
+    precip_log: [0.3, 0.8]        # ASSUMPTION: rain amounts are very uncertain (a log-scale factor, mean 1)
+
 # 30 x 30 tiles: the city sits in the middle with 3 tiles of open land on every side.
 # Compass: +col points EAST, +row points SOUTH, so north is up-right on screen
 # and the sun rises over the right-hand side of the map.

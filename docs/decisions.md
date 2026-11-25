@@ -783,3 +783,44 @@ All numbers are in `docs/figures/step5_weather_scores.json`; the figures are `do
 - **LIVE uses the LSTM even though analog days won the weather judge** (2024: analog days matched 10 of 17 statistics, the LSTM 5). The LSTM is too dry. This was Sandil's choice for LIVE; `--generator analog` keeps the comparison one flag away.
 - **A LIVE moment is generated weather, not a forecast for today.** The LSTM writes a plausible Houston year; it doesn't know today's real weather.
 - **dP in LIVE is about −17 MW,** with 30 MW of servers in 2026 against the 15 MW reactor placeholder. That's the same gap as before, only bigger. It is the grid brain's job.
+
+## 2026-11-25 · Grid brain, stage 1: the meter log, the brain's only data
+
+**Why:** the grid brain is Sandil's project, and the city is a black box to it. A real power company sees its meters, the weather it observed, a weather *forecast*, the calendar and its own equipment's datasheets. It never sees the demand model, the weather LSTM, the data center formula or the city's solar model. So the brain gets exactly that, as files, and nothing else.
+
+**What:** `python scripts/export_meter_log.py` (about 5 min) runs REPLAY over all 26,304 recorded hours and writes `data_for_brain/` (git-ignored, rebuildable):
+
+| File | Rows | What |
+| --- | --- | --- |
+| `meter_log_hourly.csv` | 26,304 | time, observed weather, `total_demand_kw`, `rooftop_solar_kw`, `nuclear_needed_kw` = total − solar. Only the town's total demand: no per-sector columns |
+| `area_meters_hourly.csv` | 26,304 | one breaker meter per area: 20 house tiles, hospital, police, school, town hall, mall, data center |
+| `weather_forecast.csv` | 1,096 × 24 | a forecast issued at 00:00 Houston every day for the next 24 hours |
+
+**Choices and reasons:**
+- **Area meters measure the NET flow through each breaker.** For a house tile that is demand − its own rooftop solar, so it goes negative when the tile exports at noon.
+  - A breaker meter measures what flows through the breaker.
+  - Opening a tile's breaker also switches off its panels (anti-islanding, IEEE 1547). So cutting a tile that is exporting at noon makes a shortage *worse*, and the brain needs the net number to choose what to shed.
+  - Bonus check: the 26 area meters add up to `nuclear_needed_kw` every hour; the export stops if they don't.
+- **The forecast is the recorded weather plus a realistic error** (`virtual_city_engine/weather_service.py`):
+  - each forecast gets a smooth random error path per weather value (AR(1), hour-to-hour correlation 0.9), so it is wrong in stretches, like a front arriving early;
+  - the error's size grows in a straight line from lead hour 0 to 23;
+  - cloud and sunlight share one path with opposite signs: more forecast cloud means less forecast sun;
+  - the seed comes from (seed, issue date), so a day always gets the same forecast.
+- **The error sizes live in `config/city.yaml` (`weather_forecast:`), on the city's side.** They are the world's secret: the brain may not read them and can only measure its forecasts' errors from its own history, like a real utility.
+- **Cloud is harder to forecast than temperature.** Relative to how much each varies in Houston, the lead-23 cloud error is more than twice the temperature error (a test checks it on the real files).
+
+**Numbers** (`nuclear_needed_kw` per Houston year, kW):
+
+| Year | Min | Mean | Max |
+| --- | --- | --- | --- |
+| 2022 | 4,020 | 13,457 | 21,064 |
+| 2023 | 10,334 | 19,346 | 28,739 |
+| 2024 | 15,466 | 25,102 | 33,817 |
+
+The mean steps up every year with the data center's New Year growth (10 → 15 → 20 MW of servers), which is the trap the forecaster has to survive.
+
+**Flags (ASSUMPTIONs to know in an interview):**
+- **The forecast errors are synthetic.** Their sizes are typical published day-ahead accuracies, not an archive of real Houston forecasts.
+- **Errors are independent between temperature and humidity.** In reality they are linked (warmer usually means drier).
+- **Rain never appears in the forecast when the hour was dry** (no false alarms). That keeps the rain model simple.
+- **Daylight saving:** each forecast covers 24 UTC hours from local midnight. On the November fall-back day (25 local hours) its last local hour (23:00) isn't covered; on the March day (23 local hours) it reaches 00:00 of the next day.
