@@ -180,3 +180,16 @@ return float(cop) if cop.ndim == 0 else cop          # 9
 - **Forecast errors size the battery.** The 99th-percentile hourly miss was 2.86 MW, so a 3 MW battery covers it, and the reactor's 4 MW quick step backs it up. The midday surplus is a different job: that energy is curtailed today, which is what the headline experiment (shifting data center training into sunny hours) will go after.
 
 **Still to do:** redo the stage drills (the hand calculations at each STOP), then change one rule alone, e.g. "shed the school before the mall", and see which test fails first.
+
+## Stage 6A: two reactor modules, a bigger battery, its rules, re-sized flywheels
+
+**What changed:** the plant is now two 28.2 MW modules (sized to cover LIVE 2026 with zero solar), the battery is 10 MW / 20 MWh with the brain's own rules (rest 50–60 %, floor 30 %, 10 % only in an emergency, avoid > 80 %), and the flywheels are 26 MW (4 + 11 + 11) with a physical speed (16,000 rpm max).
+
+**What I learned:**
+- **Units that belong to someone else must not ride on a base.** The town's motor inertia was "0.3 s on the reactor's rating". The moment the plant grew, that number would have grown too: more motors because of a bigger reactor. In MW s (12.2) it belongs to the motors.
+- **Two modules halve the floor only on days one module can carry.** In 2024 the data center is already 20 MW, so only 82 days fit one module; on the other 284 the floor is 28.2 MW, above the town's need in two hours out of three. Sizing for 2026 makes 2024 waste solar (and steam at night).
+- **Starting a reactor takes hours, so it is a planning decision.** The planner, not the dispatcher, sets the module count. A module that synchronises loads up from 0 at its ramp instead of jumping to its 14.1 MW floor: a sudden 14 MW would be as big as a fault.
+- **A big battery needs an energy rule, not just a power rule.** With 10 MW, "can the battery cover the gap right now?" is almost always yes, so the brain would drain it to 10 % and then shed everyone at once. Now the battery carries only what it could keep up for 60 minutes; the rest is cut at once, the data center first.
+- **The energy chain has a direction.** Battery → flywheels (only above 30 %), grid → battery, never flywheel → battery. A flywheel that refills a battery just turns stored energy into losses at both ends.
+- **E = ½ I ω²:** one Gen4 rotor at 16,000 rpm (1,676 rad/s) holds 33.3 kWh, so I = 2E / ω² = 85 kg m². At 70 % it spins 11,200 rpm and holds 49 % of that.
+- **Count every kind of waste.** A reactor at its floor with its valves held part-closed for hours wastes steam exactly like the bypass; the scorecard now counts it.

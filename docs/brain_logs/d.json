@@ -3,20 +3,21 @@
   "key": "d",
   "title": "Data center drops to 10 %",
   "describe": "the hottest hour of 2024 (40.4 C), like the July 2024 Virginia load loss; it comes back at 16:00 over 10 min",
-  "lowest_hz": 59.92010891043129,
-  "highest_hz": 60.443945952511434,
-  "worst_rocof": 0.8880242735498834,
+  "lowest_hz": 59.796244640647785,
+  "highest_hz": 60.40878977829259,
+  "worst_rocof": 0.8200391905713939,
   "unserved_kwh": 0.0,
   "backup_kwh": 0.0,
   "deferred_kwh": 0.0,
   "cut": {},
   "dc_paused_min": 0.0,
   "dc_backup_min": 0.0,
-  "curtailed_kwh": 6814.888706949453,
-  "ramped_mw": 34.8583961099992,
-  "dumped_mwh": 2.951495542358785,
-  "nuclear_min": 11.950032698929906,
-  "nuclear_max": 31.57703057498709,
+  "curtailed_kwh": 7126.759932431926,
+  "ramped_mw": 6.805337286836565,
+  "dumped_mwh": 11.245451151587877,
+  "nuclear_min": 11.903276795776357,
+  "nuclear_max": 32.11372733070824,
+  "modules": 2,
   "breaks": {
    "frequency_s": 0.0,
    "flywheel_s": 0,
@@ -27,9 +28,9 @@
   "decisions": 6
  },
  "decisions": [
-  "15:00:01 curtailing rooftop solar: 7.0 MW (battery charging, reactor at its 20.3 MW floor)",
-  "15:00:01 steam bypass below the reactor's floor: 9.8 MW (no rooftop solar left to curtail)",
-  "16:04:18 steam bypass below the reactor's floor ended after 63 min (peak 9.8 MW, 6.93 MWh)",
-  "16:06:42 curtailing rooftop solar ended after 66 min (peak 7.0 MW, 6.82 MWh)"
+  "15:00:01 curtailing rooftop solar: 7.0 MW (battery charging, reactor at its 28.2 MW floor)",
+  "15:00:01 steam bypass below the reactor's floor: 10.3 MW (no rooftop solar left to curtail)",
+  "16:07:43 steam bypass below the reactor's floor ended after 67 min (peak 16.3 MW, 11.24 MWh)",
+  "16:10:11 curtailing rooftop solar ended after 69 min (peak 7.0 MW, 7.13 MWh)"
  ]
 }

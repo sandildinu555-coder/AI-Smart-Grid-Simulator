@@ -3,7 +3,7 @@
 A SimCity-style Pygame app of **Dream City**, a made-up suburb of Houston, Texas
 (29.76° N, 95.37° W, US Central time), with 2,000 homes on 20 house tiles,
 rooftop solar, a hospital, police station, school, town hall, mall, a data
-center, a small nuclear reactor, a flywheel and a battery.
+center, a nuclear plant of two small modular reactors, flywheels and a battery.
 
 The **Virtual City Engine** makes the town behave like a real one. It replays real Houston weather and
 electricity use for 2022-2024 (the Dream City dataset), or generates new realistic
@@ -40,8 +40,8 @@ python app.py
 | `python scripts/train_weather.py` | retrains the LSTM weather generator into `models/` and judges both generators against 2024 |
 | `python scripts/export_meter_log.py` | writes the grid brain's only data, `data_for_brain/`: meter log, area meters, day-ahead weather forecasts (~5 min) |
 | `python scripts/train_forecaster.py` | the grid brain's forecasting contest: trains 7 models, saves the winner to `models/`, writes `docs/forecast_report.md` (~7 min) |
-| `python scripts/size_grid.py` | sizes the reactor, battery and flywheels from the data and prints the datasheet table (~1 min) |
-| `python scripts/run_brain_scenarios.py` | the grid brain's eight stress tests, second by second: scorecard in `docs/brain_report.md`, figures, decision logs (~10 min) |
+| `python scripts/size_grid.py` | sizes the two reactor modules, the battery and the flywheels from the data and prints the datasheet table (~1 min) |
+| `python scripts/run_brain_scenarios.py` | the grid brain's nine stress tests, second by second: scorecard (with OLD vs NEW equipment) in `docs/brain_report.md`, figures, decision logs (~10 min) |
 | `pytest` | runs every test |
 
 ## The three modes (Control Panel tab)
@@ -65,7 +65,7 @@ app.py                          entry point: python app.py (Pygame: draws only)
 config/
   city.yaml                     the Houston site, the town layout, live-weather and weather-forecast settings
   brain.yaml                    the grid brain's own rules (the brain never reads city.yaml)
-  grid.yaml                     the equipment's datasheets: reactor, battery, flywheels, breakers, frequency bands
+  grid.yaml                     the equipment's datasheets: reactor modules, battery, flywheels, breakers, frequency bands
   solar.yaml                    rooftop panels, inverters and the roof mix, with sources
   dataset.yaml                  what the Dream City dataset is built from
 scripts/                        build_dataset, validate_dataset, train_demand, train_weather,

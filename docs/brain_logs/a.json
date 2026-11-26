@@ -3,20 +3,21 @@
   "key": "a",
   "title": "Normal summer day",
   "describe": "the 2024 peak day: 35.3 MW of demand at 17:00, 39.7 C",
-  "lowest_hz": 59.963200567255726,
-  "highest_hz": 60.03444167013235,
-  "worst_rocof": -0.04028955151117904,
+  "lowest_hz": 59.96272712266823,
+  "highest_hz": 60.044230158801426,
+  "worst_rocof": -0.06210036038461392,
   "unserved_kwh": 0.0,
   "backup_kwh": 0.0,
   "deferred_kwh": 0.0,
   "cut": {},
   "dc_paused_min": 0.0,
   "dc_backup_min": 0.0,
-  "curtailed_kwh": 0.0,
-  "ramped_mw": 179.75310742177624,
-  "dumped_mwh": 0.0,
-  "nuclear_min": 24.767404175567464,
-  "nuclear_max": 34.72181984567552,
+  "curtailed_kwh": 12169.892764323353,
+  "ramped_mw": 406.37056985122763,
+  "dumped_mwh": 0.03530102795453282,
+  "nuclear_min": 28.199948324956885,
+  "nuclear_max": 35.64472662397233,
+  "modules": 2,
   "breaks": {
    "frequency_s": 0.0,
    "flywheel_s": 0,
@@ -24,7 +25,14 @@
    "blackout": false
   },
   "break_total": 0.0,
-  "decisions": 3
+  "decisions": 9
  },
- "decisions": []
+ "decisions": [
+  "10:22:52 curtailing rooftop solar: 2.4 MW (battery charging, reactor at its 28.2 MW floor)",
+  "15:20:52 curtailing rooftop solar ended after 297 min (peak 4.0 MW, 12.14 MWh)",
+  "15:21:03 curtailing rooftop solar: 0.9 MW (battery charging, reactor at its 28.2 MW floor)",
+  "15:27:29 curtailing rooftop solar ended after 5 min (peak 0.9 MW, 0.03 MWh)",
+  "15:28:34 curtailing rooftop solar: 0.2 MW (battery charging, reactor at its 28.2 MW floor)",
+  "15:30:56 curtailing rooftop solar ended after 1 min (peak 0.7 MW, 0.01 MWh)"
+ ]
 }

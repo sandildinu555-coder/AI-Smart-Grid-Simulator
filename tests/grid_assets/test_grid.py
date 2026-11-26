@@ -68,7 +68,7 @@ def test_a_reactor_trip_at_the_peak_needs_the_armed_scheme():
         eq.trip_reactor("test")
     low_unarmed, _ = run(unarmed, 5, peak)
     low_armed, _ = run(armed, 5, peak)
-    assert low_unarmed < SHEETS["grid"]["frequency_hz"]["trip_band"][0]     # 24 MW of flywheels can't hold 33.7 MW
+    assert low_unarmed < SHEETS["grid"]["frequency_hz"]["trip_band"][0]     # 26 MW of flywheels can't hold 33.7 MW
     assert low_armed > SHEETS["grid"]["frequency_hz"]["safe_band"][0]       # the data center left in the same instant
     assert armed.breakers.dc_mode == "backup" and armed.breakers.unserved_kwh["data_center"] == 0.0
     assert speeds_in_band(armed) and speeds_in_band(unarmed)
@@ -85,7 +85,7 @@ def test_requests_are_clipped_and_the_brain_sees_plain_messages():
     eq = equipment()
     eq.apply(Command(battery_mw=999.0, nuclear_setpoint_mw=999.0, curtail_kw=-5.0))
     assert eq.battery.request_mw == SHEETS["battery"]["power_mw"]
-    assert eq.plant.setpoint_mw == SHEETS["nuclear_plant"]["rated_mw"] and eq.curtail_request_kw == 0.0
+    assert eq.plant.setpoint_mw == pytest.approx(eq.plant.online_rated_mw) and eq.curtail_request_kw == 0.0
     run(eq, 1, demand())
     status, meters = eq.status("t"), eq.meter_reading("t")
     assert isinstance(status, GridStatus) and isinstance(meters, MeterReading)
@@ -100,3 +100,24 @@ def test_curtailment_switches_off_rooftop_solar():
     eq.substep(demand(), sunny)
     assert eq.curtailed_kw == pytest.approx(1_000.0)
     assert eq.breakers.connected_solar_kw == pytest.approx(300.0 * len(SOLAR) - 1_000.0)
+
+
+def test_one_module_trip_fires_only_the_module_scheme():
+    """Two modules at the peak: one trips. The module scheme fires (if armed); the plant's doesn't."""
+    peak = demand(data_center=25_000.0, **{area: 400.0 for area in AREAS if area.startswith("homes_")})
+    eq = GridEquipment(SHEETS, nuclear_mw=sum(peak.values()) / 1000, nuclear_modules=2)
+    eq.apply(Command(arm_on_module_trip=("mall",), arm_on_reactor_trip=("data_center",)))
+    run(eq, 1, peak)
+    eq.trip_reactor("test", module="module_1")
+    assert not eq.breakers.closed["mall"] and eq.breakers.dc_mode == "normal"
+    lowest, _ = run(eq, 5, peak)
+    assert lowest > SHEETS["grid"]["frequency_hz"]["safe_band"][0]          # storage + the other module hold it
+    status = eq.status("t")
+    assert [m.state for m in status.modules] == ["tripped", "running"] and not status.nuclear_tripped
+
+
+def test_the_planner_s_module_count_reaches_the_plant():
+    eq = equipment()                                                        # ~24.7 MW: one module
+    assert eq.status("t").modules_target == 1
+    eq.apply(Command(nuclear_modules=2))
+    assert [m.state for m in eq.plant.modules] == ["running", "starting"]

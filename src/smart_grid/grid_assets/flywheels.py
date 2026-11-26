@@ -40,6 +40,8 @@ import math
 
 from smart_grid.grid_assets.datasheets import clamp
 
+RPM_TO_RAD_S = 2.0 * math.pi / 60.0     # one turn = 2 pi radians, one minute = 60 s
+
 
 class FlywheelBank:
     """One bank of identical flywheels.
@@ -47,7 +49,7 @@ class FlywheelBank:
     name, role   e.g. "lead" / "lead" or "reserve_1" / "reserve"
     units        how many flywheels (each: unit.power_kw, unit.usable_energy_kwh)
     sheet        config/grid.yaml flywheels: (the datasheet)
-    response     its fast controller: deadband_hz, full_power_at_hz (+ synthetic_inertia_h_s)
+    response     its fast controller: deadband_hz, full_power_at_hz (+ synthetic_inertia_mws)
     """
 
     def __init__(self, name: str, role: str, units: int, sheet: dict, response: dict, speed: float | None = None):
@@ -64,7 +66,8 @@ class FlywheelBank:
         self.loss_mw = self.rated_mw * float(sheet["standby_loss_fraction"])
         self.deadband_hz = float(response["deadband_hz"])
         self.full_at_hz = float(response["full_power_at_hz"])
-        self.inertia_h_s = float(response.get("synthetic_inertia_h_s", 0.0))
+        self.inertia_mws = float(response.get("synthetic_inertia_mws", 0.0))   # emulated, MW s
+        self.max_rpm = float(unit["max_rpm"])
         self.speed = clamp(self.normal if speed is None else float(speed), self.low, self.high)
         self.setpoint_mw = 0.0
         self.output_mw = 0.0                     # + discharging into the grid
@@ -81,6 +84,21 @@ class FlywheelBank:
     @property
     def energy_mwh(self) -> float:
         return self.energy_at(self.speed)
+
+    @property
+    def rpm(self) -> float:
+        """Its physical speed: s x 16,000 rpm (Beacon Gen4's maximum)."""
+        return self.speed * self.max_rpm
+
+    @property
+    def rad_s(self) -> float:
+        """Its angular speed w (rad/s), the w in E = 1/2 I w^2."""
+        return self.rpm * RPM_TO_RAD_S
+
+    @property
+    def usable_mwh(self) -> float:
+        """Energy it can still release before its 50 % floor."""
+        return self.energy_mwh - self.energy_at(self.low)
 
     @property
     def warning(self) -> bool:

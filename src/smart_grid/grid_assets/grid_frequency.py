@@ -7,17 +7,17 @@ slows down (shortage):
     2H d(Δf/f0)/dt = P / S_base - D Δf/f0
 
     Δf      frequency deviation from f0 = 60 Hz
-    H       inertia constant (s): stored rotating energy / S_base. The
-            reactor's turbine has 4 s on its own rating, the lead flywheel
-            bank adds 2 s of synthetic inertia, the motors in the town a little.
-            Rooftop solar has none: inverters don't spin.
-    S_base  the per-unit base: the reactor's rating (40.6 MW)
+    H       inertia constant (s): stored rotating energy / S_base. Each
+            reactor module's turbine has 4 s on its own rating (28.2 MW), the
+            lead flywheel bank adds 81 MW s of synthetic inertia, the motors in
+            the town 12 MW s. Rooftop solar has none: inverters don't spin.
+    S_base  the per-unit base: the plant's installed rating (2 x 28.2 = 56.4 MW)
     D       load damping: motors draw ~1 % less per 1 % lower frequency
 
 Right after a sudden change, before anything responds, the rate of change of
 frequency (RoCoF) is
     RoCoF = P / (2 H S_base) x f0
-e.g. losing 5 MW with H = 6 s: 5 / (2 x 6 x 40.6) x 60 = 0.62 Hz/s. A grid with
+e.g. losing 5 MW with H = 6 s: 5 / (2 x 6 x 56.4) x 60 = 0.44 Hz/s. A grid with
 less spinning mass falls faster: that is why solar-heavy grids need flywheels.
 
 Solved with one Euler step per physics sub-step (0.1 s). The fast responders

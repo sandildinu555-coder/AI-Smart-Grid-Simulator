@@ -1,7 +1,7 @@
 """Stress tests: the grid brain in control of Dream City, second by second (world + brain).
 
-    python scripts/run_brain_scenarios.py               (all 8 scenarios, about 10 minutes)
-    python scripts/run_brain_scenarios.py c h           (only some of them)
+    python scripts/run_brain_scenarios.py               (all 9 scenarios, about 10 minutes)
+    python scripts/run_brain_scenarios.py c h h2        (only some of them)
     python scripts/run_brain_scenarios.py --minutes 20  (every window cut to 20 minutes: a smoke test)
     python scripts/run_brain_scenarios.py --report      (rebuild docs/brain_report.md from the saved results)
 
@@ -23,7 +23,9 @@ Scorecard per scenario:
   - energy not delivered, and who was cut and for how long;
   - solar curtailed, and the reactor's ramping and dumped steam;
   - the safety-limit breaks, which MUST be 0.
-Writes docs/figures/brain/<key>.png, docs/brain_logs/<key>.txt and docs/brain_report.md.
+Writes docs/figures/brain/<key>.png, docs/brain_logs/<key>.txt and docs/brain_report.md,
+with an OLD vs NEW scorecard: stage 5's equipment (docs/brain_logs/baseline_stage5.json)
+against today's.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIGURES = ROOT / "docs" / "figures" / "brain"
 LOGS = ROOT / "docs" / "brain_logs"
 REPORT = ROOT / "docs" / "brain_report.md"
+BASELINE = LOGS / "baseline_stage5.json"          # stage 5's scorecard: one 40.6 MW reactor, 3 MW battery
 HOUR = pd.Timedelta(hours=1)
 
 # The events' sizes and timings: ASSUMPTIONs, chosen to test each rule of the brief.
@@ -84,7 +87,9 @@ SCENARIOS = [
     Scenario("g", "Fault inside the school", "2024-08-20", "09:00", 3, "10:00",
              "+2 MW on a school morning; the crew fixes it 30 min later"),
     Scenario("h", "Nuclear plant trip", "2024-08-20", "17:00", 3, "18:00",
-             "the reactor trips at the evening peak and stays off"),
+             "BOTH reactor modules trip at the evening peak and stay off"),
+    Scenario("h2", "One reactor module trips", "2024-08-20", "17:00", 3, "18:00",
+             "ONE of the two running modules trips at the evening peak and stays off; the other carries on"),
 ]
 
 
@@ -158,7 +163,9 @@ def apply_event(sc: Scenario, demand: dict, solar: dict, faults: dict, seconds: 
         for tile in solar:
             solar[tile] *= factor
     elif sc.key == "h":
-        events[k_event] = [lambda eq: eq.trip_reactor("scenario h: the reactor trips")]
+        events[k_event] = [lambda eq: eq.trip_reactor("scenario h: the whole plant trips")]
+    elif sc.key == "h2":
+        events[k_event] = [lambda eq: eq.trip_reactor("scenario h2: one module trips", module="module_1")]
     return events
 
 
@@ -170,7 +177,8 @@ class Recorder:
     """Every second's numbers, for the scorecard and the figures."""
     def __init__(self, seconds: int, banks: list[str]):
         self.rows = {name: np.full(seconds, np.nan) for name in
-                     ("hz", "nuclear", "setpoint", "battery", "soc", "net_load", "curtailed", "open")}
+                     ("hz", "nuclear", "setpoint", "battery", "soc", "net_load", "curtailed", "open",
+                      "nuclear_floor", "nuclear_max")}
         self.speeds = {bank: np.full(seconds, np.nan) for bank in banks}
         self.dc_mode = np.empty(seconds, dtype=object)
         self.k = 0
@@ -183,6 +191,7 @@ class Recorder:
         r["net_load"][k] = sum(meters.area_kw.values()) / 1000.0
         r["curtailed"][k] = status.curtailed_kw / 1000.0
         r["open"][k] = sum(not closed for closed in status.breakers_closed.values())
+        r["nuclear_floor"][k], r["nuclear_max"][k] = equipment.plant.min_mw, equipment.plant.online_rated_mw
         for bank in status.flywheels:
             self.speeds[bank.name][k] = bank.speed
         self.dc_mode[k] = status.data_center_mode
@@ -206,7 +215,7 @@ def run_scenario(sc: Scenario, engine, sheets: dict, config: dict, data: dict, m
     first_hour = start.floor("h") - HOUR
     demand_h, solar_h = city_hours(engine, first_hour, int(math.ceil(seconds / 3600)) + 3)
     demand, solar = to_seconds(demand_h, start, seconds), to_seconds(solar_h, start, seconds)
-    rng = np.random.default_rng([SEED, ord(sc.key)])
+    rng = np.random.default_rng([SEED] + [ord(ch) for ch in sc.key])      # "a" -> [SEED, 97], as in stage 5
     for series in list(demand.values()) + list(solar.values()):
         series *= 1.0 + smooth_noise(rng, seconds, NOISE, NOISE_TAU_S)
     faults = {}
@@ -223,8 +232,9 @@ def run_scenario(sc: Scenario, engine, sheets: dict, config: dict, data: dict, m
     brain.plan_day(pd.Timestamp(sc.day, tz=zone).tz_convert("UTC"))
     soc = brain.plan.at(start)[3]
     first_demand, first_solar, _ = city_at(start)
+    # WHY start with the planned module count: the planner decided it a day ahead (a start takes hours).
     equipment = GridEquipment(sheets, nuclear_mw=(sum(first_demand.values()) - sum(first_solar.values())) / 1000.0,
-                              battery_soc=soc)
+                              battery_soc=soc, nuclear_modules=brain.plan.modules)
     recorder = Recorder(seconds, [bank.name for bank in equipment.flywheels])
     run(equipment, brain.step, start, seconds, city_at, events=events, record=recorder)
     return scorecard(sc, equipment, brain, recorder, sheets), recorder, brain, start, k_event
@@ -265,6 +275,7 @@ def scorecard(sc: Scenario, eq, brain, rec: Recorder, sheets: dict) -> dict:
         "curtailed_kwh": float(eq.curtailed_kwh),
         "ramped_mw": float(eq.plant.ramped_mw), "dumped_mwh": float(eq.plant.dumped_mwh),
         "nuclear_min": float(np.nanmin(rec.rows["nuclear"])), "nuclear_max": float(np.nanmax(rec.rows["nuclear"])),
+        "modules": int(brain.plan.modules),
         "breaks": breaks,
         "break_total": breaks["frequency_s"] + breaks["flywheel_s"] + breaks["battery_s"] + int(breaks["blackout"]),
         "decisions": len(brain.log),
@@ -337,20 +348,22 @@ def plot_scenario(path: Path, sc: Scenario, rec: Recorder, start, k_event, sheet
     ax = axes[2]
     for edge in sheets["battery"]["soc_limits"]:
         ax.axhline(edge * 100, color=MUTED, lw=0.8, ls="--")
+    ax.axhspan(50, 60, color=GRID, alpha=0.7, lw=0)
+    ax.axhline(30, color=MUTED, lw=0.8, ls=":")
     ax.plot(times, rec.rows["soc"][:n] * 100, color=BLUE, lw=1.1)
     ax.set_ylabel("% charged")
     ax.set_ylim(0, 100)
-    ax.set_title("Battery state of charge  (dashed: the 10-90 % limits)", loc="left")
+    ax.set_title("Battery state of charge  (shaded: rest band; dotted: the 30 % normal floor; dashed: the 10-90 % "
+                 "hard limits)", loc="left")
 
     ax = axes[3]
-    plant = sheets["nuclear_plant"]
-    ax.axhline(plant["rated_mw"], color=MUTED, lw=0.8, ls="--")
-    ax.axhline(plant["rated_mw"] * plant["min_fraction"], color=MUTED, lw=0.8, ls=":")
+    ax.plot(times, rec.rows["nuclear_max"][:n], color=MUTED, lw=0.8, ls="--")
+    ax.plot(times, rec.rows["nuclear_floor"][:n], color=MUTED, lw=0.8, ls=":")
     ax.plot(times, rec.rows["setpoint"][:n], color=ORANGE, lw=0.9, label="setpoint (what the brain asks)")
     ax.plot(times, rec.rows["nuclear"][:n], color=BLUE, lw=1.2, label="output")
     ax.set_ylabel("MW")
     ax.legend(loc="lower right", ncol=2)
-    ax.set_title("Reactor  (dashed: rated; dotted: the 50 % floor)", loc="left")
+    ax.set_title("Nuclear plant  (dashed: the running modules' rating; dotted: their 50 % floors)", loc="left")
 
     if k_event is not None:
         moment = times[min(k_event, n - 1)]
@@ -383,11 +396,30 @@ def key_decisions(brain, limit: int = 12) -> list[str]:
     return lines
 
 
+def card_row(c: dict, label: str) -> str:
+    """One scorecard row (the same columns as stage 5)."""
+    b = c["breaks"]
+    breaks = "**0**" if c["break_total"] == 0 else (
+        f"**{c['break_total']:.0f}** (freq {b['frequency_s']:.0f} s, flywheel {b['flywheel_s']} s, "
+        f"battery {b['battery_s']} s{', BLACKOUT' if b['blackout'] else ''})")
+    return (f"| {label} | {c['lowest_hz']:.2f} | {c['highest_hz']:.2f} | {c['worst_rocof']:+.2f} "
+            f"| {c['unserved_kwh']:,.0f} | {cut_text(c)} | {c['curtailed_kwh']:,.0f} "
+            f"| {c['ramped_mw']:.0f}, {c['dumped_mwh']:.1f} | {breaks} |")
+
+
+HEADER = ["| Scenario | Lowest Hz | Highest Hz | Worst RoCoF over 0.5 s (Hz/s) | Not delivered (kWh) "
+          "| Who was cut, how long | Solar curtailed (kWh) | Reactor: ramped (MW), steam dumped (MWh) | Safety breaks |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+
+
 def write_report(cards: list[dict], decisions: dict, sheets: dict):
     plant, battery = sheets["nuclear_plant"], sheets["battery"]
-    fly_mw = sum(b["units"] for b in sheets["flywheels"]["banks"]) * sheets["flywheels"]["unit"]["power_kw"] / 1000
+    unit_kw = sheets["flywheels"]["unit"]["power_kw"]
+    banks = sheets["flywheels"]["banks"]
+    fly_mw = sum(b["units"] for b in banks) * unit_kw / 1000
+    module = plant["module_rated_mw"]
     lines = [
-        "# The grid brain under stress: eight scenarios, second by second",
+        "# The grid brain under stress: nine scenarios, second by second",
         "",
         "`python scripts/run_brain_scenarios.py` runs the grid brain (`grid_brain/control_algorithm.py`) in "
         "control of Dream City.",
@@ -396,9 +428,14 @@ def write_report(cards: list[dict], decisions: dict, sheets: dict):
         "- **The city:** the recorded 2024 hours from the REPLAY engine, drawn second by second, plus ±1 % of "
         "smooth, seeded noise on every meter.",
         "- **The equipment** (`grid_assets/`, sized by `scripts/size_grid.py`):",
-        f"  - a {plant['rated_mw']} MW reactor (floor {plant['rated_mw'] * plant['min_fraction']:.1f} MW);",
-        f"  - a {battery['power_mw']:.0f} MW / {battery['energy_mwh']:.0f} MWh battery;",
-        f"  - {fly_mw:.0f} MW of flywheels in 3 banks.",
+        f"  - a nuclear plant of {plant['modules']} modules × {module} MW (each: floor "
+        f"{module * plant['min_fraction']:.1f} MW). The daily planner runs one module when the day's forecast peak "
+        "fits in one, otherwise both;",
+        f"  - a {battery['power_mw']:.0f} MW / {battery['energy_mwh']:.0f} MWh battery (the brain's rules: rest "
+        "50–60 %, normal floor 30 %, 10 % only in an emergency, avoid more than 80 %);",
+        f"  - {fly_mw:.0f} MW of flywheels in 3 banks "
+        f"({' + '.join(f'{b['units'] * unit_kw / 1000:.0f}' for b in banks)} MW), all spinning at 70 % "
+        f"({0.7 * sheets['flywheels']['unit']['max_rpm']:,.0f} rpm).",
         "- **The talk between them:** the brain sees only meter readings and the equipment's status, and answers "
         "with a command once a second. The machines move in 0.1 s steps.",
         "",
@@ -410,26 +447,27 @@ def write_report(cards: list[dict], decisions: dict, sheets: dict):
         "- battery inside 10–90 % and within its rating;",
         "- no blackout.",
         "",
-        "| Scenario | Lowest Hz | Highest Hz | Worst RoCoF over 0.5 s (Hz/s) | Not delivered (kWh) | Who was cut, how long "
-        "| Solar curtailed (kWh) | Reactor: ramped (MW), steam dumped (MWh) | Safety breaks |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
+    ] + HEADER
     for c in cards:
-        b = c["breaks"]
-        breaks = "**0**" if c["break_total"] == 0 else (
-            f"**{c['break_total']:.0f}** (freq {b['frequency_s']:.0f} s, flywheel {b['flywheel_s']} s, "
-            f"battery {b['battery_s']} s{', BLACKOUT' if b['blackout'] else ''})")
-        lines.append(f"| {c['key']}) {c['title']} | {c['lowest_hz']:.2f} | {c['highest_hz']:.2f} | {c['worst_rocof']:+.2f} "
-                     f"| {c['unserved_kwh']:,.0f} | {cut_text(c)} | {c['curtailed_kwh']:,.0f} "
-                     f"| {c['ramped_mw']:.0f}, {c['dumped_mwh']:.1f} | {breaks} |")
+        lines.append(card_row(c, f"{c['key']}) {c['title']} ({c.get('modules', 1)} module{'s' if c.get('modules', 1) > 1 else ''})"))
+    if BASELINE.exists():
+        old = {c["key"]: c for c in json.loads(BASELINE.read_text(encoding="utf-8"))["cards"]}
+        lines += ["", "## OLD vs NEW", "",
+                  "OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh battery and "
+                  "24 MW of flywheels (4 + 10 + 10). NEW is today's. Same days, same events, same seeds.", ""] + HEADER
+        for c in cards:
+            if c["key"] in old:
+                lines.append(card_row(old[c["key"]], f"{c['key']}) OLD"))
+            lines.append(card_row(c, f"{c['key']}) NEW"))
     lines += ["", "**Energy not delivered** counts customers with no power at all: neither the grid nor their own "
                   "generators. A protected building on its generators, or the data center on its own, is served.", "",
               "**RoCoF** is measured like a protection relay does, as the frequency change over the last 0.5 s.", ""]
     for c in cards:
         lines += [f"## {c['key']}) {c['title']}", "", f"*{c['describe']}*", "",
                   f"![{c['title']}](figures/brain/{c['key']}.png)", "",
+                  f"- {c.get('modules', 1)} reactor module{'s' if c.get('modules', 1) > 1 else ''} planned for the day.",
                   f"- Frequency stayed between **{c['lowest_hz']:.2f}** and **{c['highest_hz']:.2f} Hz**; "
-                  f"the reactor ran between {c['nuclear_min']:.1f} and {c['nuclear_max']:.1f} MW.",
+                  f"the plant ran between {c['nuclear_min']:.1f} and {c['nuclear_max']:.1f} MW.",
                   f"- Energy not delivered: **{c['unserved_kwh']:,.0f} kWh**; carried by backup generators: "
                   f"{c['backup_kwh']:,.0f} kWh; data center computing deferred: {c['deferred_kwh']:,.0f} kWh.",
                   f"- Rooftop solar curtailed: {c['curtailed_kwh']:,.0f} kWh. Steam dumped: {c['dumped_mwh']:.1f} MWh."]
@@ -447,7 +485,7 @@ def write_report(cards: list[dict], decisions: dict, sheets: dict):
 # ═══════════════════════════════════════════════════════════════════════════
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="The grid brain's eight stress tests.")
+    parser = argparse.ArgumentParser(description="The grid brain's nine stress tests.")
     parser.add_argument("keys", nargs="*", help="scenario letters (default: all): " + " ".join(s.key for s in SCENARIOS))
     parser.add_argument("--minutes", type=int, default=None, help="cut every window to this many minutes (smoke test)")
     parser.add_argument("--report", action="store_true", help="only rebuild the report from the saved results")

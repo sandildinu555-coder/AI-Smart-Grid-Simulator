@@ -1,4 +1,4 @@
-00:00:00 plan: need 24.8-33.4 MW (peak 33.4 at 19:00), reactor 24.8-33.7 MW, battery to 80% by 19:00, 0 h below the reactor's 20.3 MW floor
-17:00:01 armed: if the reactor trips, protection sends the data center to its own generators in the same instant
+00:00:00 plan: need 24.8-33.4 MW (peak 33.4 at 19:00), 2 of 2 reactor modules (56.4 MW, floor 28.2 MW), reactor 28.2-35.4 MW, battery to 80% by 19:00, 15 h below the floor
+17:00:01 armed: if the whole plant trips, protection sends the data center to its own generators in the same instant
 18:00:01 isolated hospital: +3.0 MW jump, 8.5x normal (it runs on its backup generators in 10 s)
-18:30:01 restored hospital after 30 min (0.40 MW, room 9.1 MW)
+18:30:01 restored hospital after 30 min (0.40 MW, room 18.5 MW)

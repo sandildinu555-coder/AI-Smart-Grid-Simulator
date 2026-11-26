@@ -9,10 +9,10 @@ A SimCity-style app of **Dream City**, a simulated suburb of Houston, Texas. An 
 ## The city
 
 - 2,000 houses with rooftop solar, shown as 20 tiles (each tile = 100 homes)
-- Small modular nuclear reactor (SMR) for 24/7 baseload: 40.6 MW (sized by `scripts/size_grid.py`); 56.3 MW needed before LIVE 2026
+- Nuclear plant for 24/7 baseload: two small modular reactors (SMR) of 28.2 MW each (56.4 MW, sized by `scripts/size_grid.py` to cover LIVE 2026 with zero solar). The daily planner runs one module on low-demand days
 - AI data center that grows in steps (10 → 15 → 20 MW in 2022–2024, then 25 and 30 MW); its power is a physics formula of the temperature
 - Hospital, police, school, town hall, shopping mall
-- Flywheels (seconds: 24 MW in 3 banks), a small battery (minutes: 3 MW / 3 MWh), plus nuclear ramp-up (slow)
+- Flywheels (seconds: 26 MW in 3 banks, 16,000 rpm rotors), a battery (minutes to hours: 10 MW / 20 MWh), plus nuclear ramp-up (slow)
 
 ## The brain: two jobs
 
@@ -31,7 +31,7 @@ These rules are built into `grid_brain/control_algorithm.py` (stage 4).
    - then house tiles one at a time, rotating every 15 minutes.
 4. Never cut the hospital, police or town hall. The school is cut only if it is itself the fault.
 5. Last resort: only those four buildings stay on.
-6. While the reactor runs, a scheme stays armed: if it trips, the data center moves to its own generators in the same instant.
+6. While the reactor runs, a scheme stays armed: if the whole plant trips, the data center moves to its own generators in the same instant. If one module's output is more than storage and the other module can cover at once, the same scheme is armed for a single module trip.
 
 ## Data
 
@@ -102,11 +102,11 @@ Why flywheel plus small battery instead of a big battery: big batteries are expe
 | Location | Houston, Texas (29.76° N, 95.37° W), US Central time |
 | Grid frequency | 60 Hz nominal |
 | Houses | 2,000, each with 6 kW rooftop solar; drawn as 20 tiles of 100 homes |
-| Nuclear | One small modular reactor (SMR): **40.6 MW** rated, which is the 2024 peak with zero solar × 1.15 (`scripts/size_grid.py`). Never below 50 %, ramps 5 %/min, quick 10 % steps, steam bypass for fast cuts. LIVE 2026 needs 56.3 MW |
+| Nuclear | Two small modular reactors (SMR) of **28.2 MW** each: LIVE 2026's peak with zero solar (48.9 MW) × 1.15, shared (`scripts/size_grid.py`). Each: never below 50 % of its rating, ramps 5 %/min, quick 10 % steps, steam bypass for fast cuts, its own turbine inertia. Starting a module takes ~6 h, so only the daily planner decides how many run (one when the forecast peak × 1.1 fits in one) |
 | Data center | Servers (IT): 10 MW in 2022, 15 MW in 2023, 20 MW in 2024, 25 MW in 2025, 30 MW in 2026 (`config/city.yaml` data_center:). Power = IT + cooling + overheads, a formula of the temperature |
 | Critical loads | Hospital, police, town hall: backup generators, never shed |
 | Other loads | School (never shed unless it is the fault), shopping mall |
-| Storage | Flywheels: **24 MW** in 3 banks (lead 4 MW, two reserves of 10 MW), speed 50–100 %, normal 70 %. Battery: **3 MW / 3 MWh**, sized from the 2024 forecast errors. Every datasheet number is in `config/grid.yaml` |
+| Storage | Flywheels: **26 MW** in 3 banks (lead 4 MW, two reserves of 11 MW), all spinning; speed 50–100 % of 16,000 rpm, normal 70 % (11,200 rpm). Battery: **10 MW / 20 MWh**; the brain keeps it at 50–60 % at rest, never below 30 % except in an emergency (10 %), and above 80 % only just before a planned need. After an event the battery refills the flywheels and the grid refills the battery. Every datasheet number is in `config/grid.yaml`, the battery rules in `config/brain.yaml` |
 | Data | Three real years, 2022-2024 (Dream City dataset), plus generated years |
 
 Load priority when shedding:

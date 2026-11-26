@@ -45,28 +45,43 @@ def normals(tile_kw=300.0, dc_kw=20_000.0):
         | {"data_center": np.full(24, dc_kw)}
 
 
+def flat_with_evening_peak(need_mw):
+    """A flat forecast whose (tiny) peak is at 18:00, like a real day's: so the battery
+    rests in its 50-60 % band until the afternoon instead of charging at 00:00."""
+    kw = np.full(24, need_mw * 1000.0)
+    kw[18] += 1.0
+    return kw
+
+
 def brain(need_mw, config=None, **normal_kwargs):
     return GridBrain(config or load_brain_config(), load_grid_datasheets(),
-                     forecast_fn=lambda issue: np.full(24, need_mw * 1000.0),
+                     forecast_fn=lambda issue: flat_with_evening_peak(need_mw),
                      normal_fn=lambda issue: normals(**normal_kwargs))
 
 
 class Watch:
-    """Records what the tests check: frequency, speeds, state of charge, every opened area."""
+    """Records what the tests check: frequency, speeds, state of charge, every opened area, the modes."""
     def __init__(self):
         self.hz, self.speeds, self.soc, self.opened = [], [], [], []
+        self.battery_modes, self.brain_modes = [], []
 
     def __call__(self, t, equipment, meters, status, command):
         self.hz.append(status.frequency_hz)
         self.speeds += [bank.speed for bank in status.flywheels]
         self.soc.append(status.battery_soc)
         self.opened += [(t, area) for area in command.open_breakers]
+        self.battery_modes.append(command.battery_mode)
+        self.brain_modes.append(command.brain_mode)
 
 
-def simulate(city_at, seconds, need_mw, events=None, start=START, soc=None, config=None, **normal_kwargs):
+def simulate(city_at, seconds, need_mw, events=None, start=START, soc=None, config=None, speeds=None,
+             **normal_kwargs):
     demand, solar = city_at(start)
-    equipment = GridEquipment(SHEETS, nuclear_mw=(sum(demand.values()) - sum(solar.values())) / 1000, battery_soc=soc)
     the_brain = brain(need_mw, config, **normal_kwargs)
+    the_brain.plan_day(start)
+    # WHY the plan's module count: the planner decides it a day ahead (a start takes hours).
+    equipment = GridEquipment(SHEETS, nuclear_mw=(sum(demand.values()) - sum(solar.values())) / 1000, battery_soc=soc,
+                              flywheel_speeds=speeds, nuclear_modules=the_brain.plan.modules)
     watch = Watch()
     run(equipment, the_brain.step, start, seconds, city_at, events=events, record=watch)
     return equipment, the_brain, watch
@@ -113,19 +128,20 @@ def test_a_passing_cloud_is_not_a_fault():
 # ---------------------------------------------------------------- who may be cut, and in which order
 
 def test_after_a_reactor_trip_the_never_shed_buildings_stay_on():
-    eq, b, watch = simulate(town(), 900, 26.7, events={60: [lambda e: e.trip_reactor("test")]})
+    # WHY soc 0.4: with more, the 10 MW battery alone carries the 6.7 MW town past the test's end.
+    eq, b, watch = simulate(town(), 900, 26.7, events={60: [lambda e: e.trip_reactor("test")]}, soc=0.4)
     assert opened_areas(watch) and not opened_areas(watch) & NEVER_SHED
     assert any("shed house tile" in line for line in b.log)
 
 
 def test_the_data_center_is_cut_before_any_homes():
     """No armed scheme here: the brain itself must reach for the data center first.
-    (21.7 MW of load: small enough for the 24 MW of flywheels to hold the first
+    (21.7 MW of load: small enough for the 26 MW of flywheels to hold the first
     second after the trip, so the brain gets to act. With more, see test_grid.py.)"""
     config = load_brain_config()
     config["controller"]["priorities"]["arm_on_reactor_trip"] = []
     eq, b, watch = simulate(town(dc_kw=15_000.0), 900, 21.7, events={60: [lambda e: e.trip_reactor("test")]},
-                            config=config, dc_kw=15_000.0)
+                            config=config, dc_kw=15_000.0, soc=0.4)
     actions = [r for r in b.records if r["action"] in ("data center", "shed")]
     assert actions[0]["action"] == "data center"                         # first the data center...
     first_home = next(i for i, r in enumerate(actions) if (r["area"] or "").startswith("homes_"))
@@ -134,9 +150,9 @@ def test_the_data_center_is_cut_before_any_homes():
 
 
 def test_a_shortage_the_data_center_can_cover_cuts_no_homes():
-    """Demand above what the reactor (40.6 MW) and battery (3 MW) can ever give: pausing
-    or moving the data center is enough, so no house tile is touched."""
-    eq, b, watch = simulate(town(tile_kw=1_000.0, dc_kw=23_000.0), 600, 44.0)
+    """Demand above what both modules (56.4 MW) can ever give, a gap the battery could carry
+    for only ~30 minutes: pausing or moving the data center is enough, so no house tile is touched."""
+    eq, b, watch = simulate(town(tile_kw=1_500.0, dc_kw=35_000.0), 600, 65.7, dc_kw=35_000.0)
     assert any(r["action"] == "data center" for r in b.records)
     assert not {area for area in opened_areas(watch) if area.startswith("homes_")}
 
@@ -159,17 +175,25 @@ def test_flywheels_never_pass_their_maximum_and_the_battery_stays_inside_10_to_9
 
 # ---------------------------------------------------------------- the surplus ladder
 
+NOON = pd.Timestamp("2024-06-10 18:00", tz="UTC")                       # 13:00 Houston
+MODULE_FLOOR = SHEETS["nuclear_plant"]["module_rated_mw"] * SHEETS["nuclear_plant"]["min_fraction"]
+
+
 def test_a_surplus_charges_the_battery_first_and_curtails_only_the_rest():
-    eq, b, watch = simulate(town(sun_kw=550.0), 600, 15.7, start=pd.Timestamp("2024-06-10 18:00", tz="UTC"), soc=0.5)
+    """1.7 MW of net load at noon, one module at its 14.1 MW floor: 12.4 MW too much.
+    The battery takes its 10 MW; only the rest of the rooftop solar is switched off."""
+    eq, b, watch = simulate(town(sun_kw=550.0, dc_kw=6_000.0), 600, 1.7, start=NOON, soc=0.5, dc_kw=6_000.0)
+    assert b.plan.modules == 1
     assert eq.battery.output_mw < -0.9 * SHEETS["battery"]["power_mw"]        # charging at its rating
     assert 0 < eq.curtailed_kw < 4_000                                         # only what's left over
-    floor = SHEETS["nuclear_plant"]["rated_mw"] * SHEETS["nuclear_plant"]["min_fraction"]
-    assert eq.plant.reactor_mw == pytest.approx(floor, abs=0.2)               # the reactor sits at its floor
+    assert eq.plant.reactor_mw == pytest.approx(MODULE_FLOOR, abs=0.2)        # the module sits at its floor
 
 
-def test_when_the_battery_is_full_more_is_curtailed():
-    eq, b, watch = simulate(town(sun_kw=550.0), 300, 15.7, start=pd.Timestamp("2024-06-10 18:00", tz="UTC"), soc=0.9)
-    assert abs(eq.battery.output_mw) < 0.05 and eq.curtailed_kw > 3_000
+def test_above_80_percent_the_battery_takes_no_more_surplus_and_more_is_curtailed():
+    """WHY 80 %: lithium-ion ages fastest sitting full; the hard 90 % is for emergencies."""
+    eq, b, watch = simulate(town(sun_kw=550.0, dc_kw=6_000.0), 300, 1.7, start=NOON, soc=0.81, dc_kw=6_000.0)
+    assert eq.battery.output_mw > -0.05 and eq.curtailed_kw > 10_000
+    assert max(watch.soc) <= 0.81 + 1e-6
 
 
 # ---------------------------------------------------------------- restore
@@ -213,7 +237,7 @@ def test_after_a_surge_shed_tiles_come_back_one_at_a_time():
 
 
 def test_after_a_reactor_trip_nothing_is_restored_only_rotated():
-    eq, b, watch = simulate(town(), 1_500, 26.7, events={60: [lambda e: e.trip_reactor("test")]})
+    eq, b, watch = simulate(town(), 1_500, 26.7, events={60: [lambda e: e.trip_reactor("test")]}, soc=0.4)
     actions = {r["action"] for r in b.records}
     assert "restore" not in actions and "rotate" in actions             # storage is draining: swap, never add
 
@@ -225,10 +249,20 @@ def test_the_plan_charges_the_battery_before_the_peak_and_keeps_the_reactor_insi
     need = 20_000 + 10_000 * np.exp(-((np.arange(24) - 18) / 3.0) ** 2)      # an evening peak at 18:00
     plan = b.plan_day(START, forecast_kw=need)
     assert plan.soc_target[18] == pytest.approx(0.8) and plan.soc_target[10] == pytest.approx(0.5)
+    assert plan.soc_high[10] == pytest.approx(0.6)                           # resting: 50-60 %
+    assert plan.soc_high[13] == pytest.approx(0.8)                           # keep what midday solar adds for the peak
     assert plan.battery_mw[15:19].sum() < 0                                  # charging before the peak
-    floor = SHEETS["nuclear_plant"]["rated_mw"] * SHEETS["nuclear_plant"]["min_fraction"]
-    assert (plan.nuclear_mw >= floor - 1e-9).all() and (plan.nuclear_mw <= SHEETS["nuclear_plant"]["rated_mw"]).all()
+    assert plan.modules == 2                                                 # 30 MW x 1.1 > one 28.2 MW module
+    floor, rated = 2 * MODULE_FLOOR, 2 * SHEETS["nuclear_plant"]["module_rated_mw"]
+    assert (plan.nuclear_mw >= floor - 1e-9).all() and (plan.nuclear_mw <= rated + 1e-9).all()
     assert "plan:" in b.log[-1]
+
+
+def test_the_planner_runs_one_module_when_the_peak_fits_in_one():
+    module = SHEETS["nuclear_plant"]["module_rated_mw"]
+    margin = 1 + load_brain_config()["controller"]["planner"]["one_module_margin"]
+    assert brain(20.0).plan_day(START, forecast_kw=np.full(24, 1000 * module / margin - 100)).modules == 1
+    assert brain(20.0).plan_day(START, forecast_kw=np.full(24, 1000 * module / margin + 100)).modules == 2
 
 
 def test_area_labels_read_like_the_brief():
@@ -254,3 +288,77 @@ def test_a_tired_flywheel_bank_rests_until_it_is_well_above_its_warning():
     assert rooms_at(0.549) == 0.0                     # reached its low warning: rests
     assert rooms_at(0.57) == 0.0                      # still resting just above it
     assert rooms_at(0.61) == 4.0                      # well clear again: back in service
+
+
+# ---------------------------------------------------------------- the battery's rules and the energy chain
+
+def measured(soc=0.5, banks=(), modules=(), hz=60.0):
+    from smart_grid.grid_brain.control_algorithm import Measured
+    return Measured(hz=hz, net_load=0.0, curtailed=0.0, solar_fed=0.0, nuclear=0.0, tripped=False, battery=0.0,
+                    soc=soc, banks=banks, modules=modules)
+
+
+def test_the_battery_keeps_its_last_30_percent_for_emergencies():
+    b = brain(26.7)
+    b.emergency = False
+    assert b._rooms(measured(soc=0.31)).battery_out == SHEETS["battery"]["power_mw"]
+    assert b._rooms(measured(soc=0.30)).battery_out == 0.0                 # the normal floor
+    b.emergency = True
+    assert b._rooms(measured(soc=0.30)).battery_out == SHEETS["battery"]["power_mw"]   # only in an emergency
+    assert b._rooms(measured(soc=0.10)).battery_out == 0.0                 # the hard limit, always
+
+
+def test_the_battery_refills_a_slow_flywheel_bank():
+    """THE ENERGY CHAIN: after an event the lead bank sits at 60 %; when calm, the BATTERY refills it.
+    (A one-module night with no surplus: nothing else could refill it.)"""
+    eq, b, watch = simulate(town(dc_kw=15_000.0), 400, 21.7, soc=0.55, speeds={"lead": 0.60}, dc_kw=15_000.0)
+    assert b.plan.modules == 1
+    assert eq.flywheels.lead.speed > 0.62                                  # on its way back to 70 %
+    assert eq.battery.discharged_mwh > 0.05                                # the battery paid for it
+    assert any(mode == "refilling flywheels" for mode in watch.battery_modes)
+
+
+def test_below_its_30_percent_floor_the_battery_refills_no_flywheel():
+    """Below 30 % the battery gives the flywheels nothing: the grid refills the BATTERY first."""
+    eq, b, watch = simulate(town(dc_kw=15_000.0), 400, 21.7, soc=0.29, speeds={"lead": 0.60}, dc_kw=15_000.0)
+    assert "refilling flywheels" not in watch.battery_modes
+    assert eq.battery.discharged_mwh < 0.01 and watch.soc[-1] > 0.29      # it only charges, from the reactor
+
+
+def test_a_flywheel_never_charges_the_battery():
+    """A bank above 70 % while the battery charges a surplus: the bank keeps its energy
+    (it gives it back only once the battery stops charging)."""
+    eq, b, watch = simulate(town(sun_kw=550.0, dc_kw=6_000.0), 400, 1.7, start=NOON, soc=0.5, speeds={"lead": 0.80},
+                            dc_kw=6_000.0)
+    assert eq.battery.output_mw < -1.0                                     # the battery is charging...
+    assert eq.flywheels.lead.speed > 0.79                                  # ...and the lead bank didn't feed it
+
+
+def test_the_module_trip_scheme_is_armed_only_when_storage_cannot_cover_a_module():
+    from smart_grid.core.grid_interface import ModuleStatus
+    from smart_grid.grid_brain.control_algorithm import Rooms
+
+    b = brain(26.7)
+    b.plan_day(START)
+    status = type("S", (), {"armed_on_module_trip": ()})()
+    big = tuple(ModuleStatus(name=f"module_{i}", state="running", output_mw=25.0, setpoint_mw=25.0, rated_mw=28.2)
+                for i in (1, 2))
+    plenty = Rooms(battery_out=10.0, battery_in=10.0, bank_out={"lead": 4.0, "reserve_1": 11.0, "reserve_2": 11.0},
+                   bank_in={}, nuclear_max=56.4, battery_floor=0.3)
+    spent = Rooms(battery_out=0.0, battery_in=10.0, bank_out={"lead": 4.0, "reserve_1": 0.0, "reserve_2": 11.0},
+                  bank_in={}, nuclear_max=56.4, battery_floor=0.3)
+    assert b._module_scheme(START, measured(modules=big), plenty, status) is None      # 25 MW < 26 + 10 + 2.8: keep it off
+    assert b._module_scheme(START, measured(modules=big), spent, status) == ("data_center",)
+    assert "if one reactor module trips" in b.log[-1]
+
+
+def test_one_module_trip_at_the_peak_keeps_everyone_on():
+    """Two modules share 33.7 MW; one trips. Storage and the other module cover it: nobody is cut."""
+    peak = town(tile_kw=400.0, dc_kw=25_000.0)
+    eq, b, watch = simulate(peak, 600, 33.7, events={60: [lambda e: e.trip_reactor("test", module="module_1")]},
+                            soc=0.8, tile_kw=400.0, dc_kw=25_000.0)
+    assert b.plan.modules == 2
+    assert not opened_areas(watch)
+    assert min(watch.hz) > SHEETS["grid"]["frequency_hz"]["safe_band"][0]
+    assert any("REACTOR MODULE 1 TRIPPED" in line for line in b.log)
+    assert "emergency" in watch.brain_modes

@@ -4,19 +4,24 @@ Every sub-step (config/grid.yaml grid.physics_step_s = 0.1 s):
 
   1. CURTAIL    switch off the rooftop solar the brain asked for (shared over the tiles)
   2. BREAKERS   who is connected, and the net kW each area draws from the grid
-  3. SLOW       the reactor and the battery follow their setpoints
+  3. SLOW       the reactor modules and the battery follow their setpoints
   4. FAST       each flywheel bank's own controller answers the frequency (droop);
                 the lead bank's synthetic inertia is solved together with step 5
   5. FREQUENCY  the swing equation: supply - demand moves the frequency
-  6. PROTECT    outside the trip band the reactor trips, and the actions the brain
-                armed for that moment fire at once (a remedial action scheme);
-                far outside it, the grid collapses (blackout)
+  6. PROTECT    outside the trip band every reactor module trips, and the actions
+                the brain armed for that moment fire at once (a remedial action
+                scheme); far outside it, the grid collapses (blackout)
 
 WHY step 4-5 sometimes takes smaller steps: an explicit swing-equation step is
 only stable while dt < 4H / (D + K) (K = the flywheels' droop gain, per unit).
-With the reactor online one 0.1 s step needs two halves; after a reactor trip H
-is tiny, so it takes as many small steps as it needs, like watching a fast
-moment in slow motion.
+With the modules online one 0.1 s step needs a few parts; after both modules
+trip H is tiny, so it takes as many small steps as it needs, like watching a
+fast moment in slow motion.
+
+INERTIA in MW s (stored rotating energy): each synchronised module's H x its
+rating, plus the town's motors, plus the lead flywheel bank's synthetic
+inertia. Divided by the base (the plant's installed rating) it is the H of
+the swing equation.
 
 The brain talks to this class only through Command (in) and GridStatus /
 MeterReading (out): smart_grid.core.grid_interface.
@@ -27,7 +32,7 @@ from __future__ import annotations
 
 import math
 
-from smart_grid.core.grid_interface import DC_BACKUP, Command, FlywheelStatus, GridStatus, MeterReading
+from smart_grid.core.grid_interface import DC_BACKUP, Command, FlywheelStatus, GridStatus, MeterReading, ModuleStatus
 from smart_grid.grid_assets.battery import Battery
 from smart_grid.grid_assets.breakers import DATA_CENTER, Breakers
 from smart_grid.grid_assets.datasheets import clamp
@@ -42,29 +47,31 @@ class GridEquipment:
     """The reactor, battery, flywheels, breakers and the grid's frequency.
 
     sheets           config/grid.yaml (datasheets.load_datasheets())
-    nuclear_mw       the reactor's starting output (and setpoint)
+    nuclear_mw       the plant's starting output (and setpoint)
+    nuclear_modules  how many modules run at the start (default: as few as can carry nuclear_mw)
     battery_soc      the battery's starting state of charge (default: the datasheet's)
     flywheel_speeds  bank name -> starting speed (default: the normal 70 %)
     """
 
     def __init__(self, sheets: dict, nuclear_mw: float, battery_soc: float | None = None,
-                 flywheel_speeds: dict | None = None):
+                 flywheel_speeds: dict | None = None, nuclear_modules: int | None = None):
         grid = sheets["grid"]
         self.dt = float(grid["physics_step_s"])
-        self.plant = NuclearPlant(sheets["nuclear_plant"], nuclear_mw)
+        self.plant = NuclearPlant(sheets["nuclear_plant"], nuclear_mw, nuclear_modules)
         self.battery = Battery(sheets["battery"], battery_soc)
         self.flywheels = FlywheelFleet(sheets["flywheels"], flywheel_speeds)
-        self.base_mw = self.plant.rated_mw
+        self.base_mw = self.plant.rated_mw              # installed: every module
         self.frequency = GridFrequency(grid, base_mw=self.base_mw)
         self.breakers = Breakers(sheets["breakers"])
-        self.motor_h_s = float(grid["motor_inertia_h_s"])
+        self.motor_mws = float(grid["motor_inertia_mws"])
         f0 = self.frequency.f0
         # The flywheels' total droop gain in per unit (power per frequency): for the step-size rule.
         self.k_max = sum((bank.rated_mw / self.base_mw) / (bank.full_at_hz / f0) for bank in self.flywheels)
         self.curtail_request_kw = 0.0
         self.curtailed_kw = 0.0
         self.curtailed_kwh = 0.0
-        self.armed = ()
+        self.armed = ()                        # fires if the whole plant trips
+        self.armed_module = ()                 # fires if one module trips and another keeps running
         self.blackout = False
         self.events = []                       # (what, detail) protection did by itself
         self.repaired = set()                  # areas the repair crew has fixed (the brain may reconnect them)
@@ -74,6 +81,8 @@ class GridEquipment:
     # ═══════════════════════════════════════════════════════════════════
 
     def apply(self, command: Command):
+        if command.nuclear_modules is not None and command.nuclear_modules != self.plant.target_modules:
+            self.plant.set_modules(command.nuclear_modules)
         if command.nuclear_setpoint_mw is not None:
             self.plant.request(command.nuclear_setpoint_mw)
         if command.battery_mw is not None:
@@ -91,19 +100,26 @@ class GridEquipment:
             self.breakers.set_data_center(command.data_center)
         if command.arm_on_reactor_trip is not None:
             self.armed = tuple(command.arm_on_reactor_trip)
+        if command.arm_on_module_trip is not None:
+            self.armed_module = tuple(command.arm_on_module_trip)
 
     def report_repaired(self, area: str):
         """The repair crew says this area's fault is fixed (the brain sees it in GridStatus)."""
         self.breakers._check(area)
         self.repaired.add(area)
 
-    def trip_reactor(self, why: str = "trip"):
-        """The reactor leaves the grid at once; the armed actions fire in the same instant."""
-        if self.plant.tripped:
+    def trip_reactor(self, why: str = "trip", module: str | None = None):
+        """A module (by name) or, with None, the whole plant leaves the grid at once.
+        In the same instant the armed actions fire: the plant's scheme if nothing is
+        left on the grid, the module scheme if another module keeps running."""
+        if module is None:
+            if not self.plant.synchronised:
+                return
+        elif not self.plant.module(module).synchronised:
             return
-        self.plant.trip()
-        self.events.append(("reactor trip", why))
-        for area in self.armed:
+        self.plant.trip(module)
+        self.events.append(("reactor trip" if module is None else f"{module} trip", why))
+        for area in (self.armed if self.plant.tripped else self.armed_module):
             if area == DATA_CENTER:
                 self.breakers.set_data_center(DC_BACKUP)
             else:
@@ -144,7 +160,7 @@ class GridEquipment:
         # ═══ 6. PROTECT ═══
         hz = self.frequency.hz
         low, high = self.frequency.trip_band
-        if not self.plant.tripped and not low <= hz <= high:
+        if self.plant.synchronised and not low <= hz <= high:
             self.trip_reactor(f"frequency {hz:.2f} Hz outside {low}-{high} Hz")
         if not COLLAPSE_HZ[0] <= hz <= COLLAPSE_HZ[1]:
             self.blackout = True
@@ -155,10 +171,11 @@ class GridEquipment:
         """Flywheels (droop + the lead's synthetic inertia) and the swing equation,
         in as many equal small steps as stability needs."""
         f0, damping = self.frequency.f0, self.frequency.damping
-        h_phys = self.plant.inertia_mws / self.base_mw + self.motor_h_s      # real spinning mass, per unit
+        h_phys = (self.plant.inertia_mws + self.motor_mws) / self.base_mw   # real spinning mass, per unit
         steps = max(1, math.ceil(dt * (damping + self.k_max) / (2.0 * h_phys)))
         h = dt / steps
         lead = self.flywheels.lead
+        h_lead = lead.inertia_mws / self.base_mw                              # its synthetic inertia, per unit
         for _ in range(steps):
             df = self.frequency.df_hz
             powers = {}
@@ -168,9 +185,9 @@ class GridEquipment:
             p = p_slow_mw + sum(powers.values())
             # The lead bank's synthetic inertia: power against the rate of change of
             # frequency, solved WITH the swing equation (as if its 2 s were real mass).
-            rocof_pu = (p / self.base_mw - damping * df / f0) / (2.0 * (h_phys + lead.inertia_h_s))
+            rocof_pu = (p / self.base_mw - damping * df / f0) / (2.0 * (h_phys + h_lead))
             low, high = lead.limits_mw(h)
-            with_inertia = clamp(powers[lead.name] - 2.0 * lead.inertia_h_s * self.base_mw * rocof_pu, low, high)
+            with_inertia = clamp(powers[lead.name] - 2.0 * lead.inertia_mws * rocof_pu, low, high)
             p += with_inertia - powers[lead.name]
             powers[lead.name] = with_inertia
             self.frequency.step(h, p, h_phys)
@@ -189,8 +206,10 @@ class GridEquipment:
     def status(self, time_utc) -> GridStatus:
         plant = self.plant
         banks = tuple(FlywheelStatus(name=b.name, role=b.role, speed=b.speed, power_mw=b.output_mw,
-                                     energy_mwh=b.energy_mwh, rated_mw=b.rated_mw, warning=b.warning)
+                                     energy_mwh=b.energy_mwh, rated_mw=b.rated_mw, warning=b.warning, rpm=b.rpm)
                       for b in self.flywheels)
+        modules = tuple(ModuleStatus(name=m.name, state=m.state, output_mw=m.output_mw, setpoint_mw=m.setpoint_mw,
+                                     rated_mw=m.rated_mw) for m in plant.modules)
         return GridStatus(
             time_utc=time_utc, frequency_hz=self.frequency.hz, rocof_hz_s=self.frequency.rocof_window_hz_s,
             nuclear_mw=plant.output_mw, nuclear_setpoint_mw=plant.setpoint_mw, nuclear_reactor_mw=plant.reactor_mw,
@@ -198,4 +217,5 @@ class GridEquipment:
             battery_mw=self.battery.output_mw, battery_soc=self.battery.soc, flywheels=banks,
             breakers_closed=dict(self.breakers.closed), on_backup=self.breakers.on_backup(),
             data_center_mode=self.breakers.dc_mode, curtailed_kw=self.curtailed_kw,
-            armed_on_reactor_trip=self.armed, blackout=self.blackout, repaired_areas=tuple(sorted(self.repaired)))
+            armed_on_reactor_trip=self.armed, blackout=self.blackout, repaired_areas=tuple(sorted(self.repaired)),
+            modules=modules, modules_target=plant.target_modules, armed_on_module_trip=self.armed_module)

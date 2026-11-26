@@ -3,9 +3,9 @@
   "key": "c",
   "title": "Fault in house tile 7",
   "describe": "+5 MW sudden jump at the evening peak; the crew fixes it 30 min later",
-  "lowest_hz": 59.76978574437505,
-  "highest_hz": 60.22098232227648,
-  "worst_rocof": 0.655077941895432,
+  "lowest_hz": 59.77308612280259,
+  "highest_hz": 60.20044380514148,
+  "worst_rocof": 0.4658422797911434,
   "unserved_kwh": 243.38499026823118,
   "backup_kwh": 0.0,
   "deferred_kwh": 0.0,
@@ -18,10 +18,11 @@
   "dc_paused_min": 0.0,
   "dc_backup_min": 0.0,
   "curtailed_kwh": 0.0,
-  "ramped_mw": 24.803162126215273,
-  "dumped_mwh": 0.0007586041589309943,
-  "nuclear_min": 30.212011281176277,
-  "nuclear_max": 34.80448278126928,
+  "ramped_mw": 28.821438390901744,
+  "dumped_mwh": 0.0029599680907473817,
+  "nuclear_min": 30.42445200888817,
+  "nuclear_max": 36.65760345442335,
+  "modules": 2,
   "breaks": {
    "frequency_s": 0.0,
    "flywheel_s": 0,
@@ -33,6 +34,6 @@
  },
  "decisions": [
   "18:00:01 isolated house tile 7: +5.0 MW jump, 17.7x normal",
-  "18:30:01 restored house tile 7 after 30 min (0.30 MW, room 9.1 MW)"
+  "18:30:01 restored house tile 7 after 30 min (0.30 MW, room 18.5 MW)"
  ]
 }

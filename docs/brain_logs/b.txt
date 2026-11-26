@@ -1,9 +1,28 @@
-00:00:00 plan: need 17.0-26.7 MW (peak 26.7 at 19:00), reactor 20.3-27.0 MW, battery to 80% by 19:00, 6 h below the reactor's 20.3 MW floor
-00:00:01 armed: if the reactor trips, protection sends the data center to its own generators in the same instant
-11:50:35 curtailing rooftop solar: 1.7 MW (battery full, reactor at its 20.3 MW floor)
-15:09:35 curtailing rooftop solar ended after 198 min (peak 3.0 MW, 5.58 MWh)
-15:09:47 curtailing rooftop solar: 0.5 MW (battery full, reactor at its 20.3 MW floor)
-15:16:49 curtailing rooftop solar ended after 6 min (peak 0.7 MW, 0.01 MWh)
-15:18:36 curtailing rooftop solar: 0.5 MW (battery full, reactor at its 20.3 MW floor)
-15:20:20 curtailing rooftop solar ended after 1 min (peak 0.6 MW, 0.00 MWh)
-00:00:00 plan: need 16.1-25.8 MW (peak 25.8 at 07:00), reactor 20.3-26.1 MW, battery to 80% by 07:00, 7 h below the reactor's 20.3 MW floor
+00:00:00 plan: need 17.0-26.7 MW (peak 26.7 at 19:00), 2 of 2 reactor modules (56.4 MW, floor 28.2 MW), reactor 28.2-28.7 MW, battery to 80% by 19:00, 22 h below the floor
+00:00:01 armed: if the whole plant trips, protection sends the data center to its own generators in the same instant
+03:29:25 steam bypass below the reactor's floor: 2.1 MW (no rooftop solar left to curtail)
+06:43:53 steam bypass below the reactor's floor ended after 193 min (peak 2.4 MW, 2.95 MWh)
+06:47:38 curtailing rooftop solar: 0.1 MW (battery charging, reactor at its 28.2 MW floor)
+06:47:38 steam bypass below the reactor's floor: 0.5 MW (no rooftop solar left to curtail)
+07:05:36 steam bypass below the reactor's floor ended after 17 min (peak 0.8 MW, 0.06 MWh)
+07:05:39 curtailing rooftop solar ended after 17 min (peak 0.1 MW, 0.02 MWh)
+07:05:47 curtailing rooftop solar: 0.1 MW (battery charging, reactor at its 28.2 MW floor)
+07:06:23 steam bypass below the reactor's floor: 0.6 MW (no rooftop solar left to curtail)
+07:09:33 curtailing rooftop solar ended after 3 min (peak 0.1 MW, 0.01 MWh)
+07:09:33 steam bypass below the reactor's floor ended after 2 min (peak 0.8 MW, 0.01 MWh)
+07:09:54 curtailing rooftop solar: 0.1 MW (battery charging, reactor at its 28.2 MW floor)
+07:10:22 steam bypass below the reactor's floor: 0.5 MW (no rooftop solar left to curtail)
+07:13:09 steam bypass below the reactor's floor ended after 2 min (peak 1.0 MW, 0.01 MWh)
+07:13:10 curtailing rooftop solar ended after 2 min (peak 0.1 MW, 0.00 MWh)
+07:13:11 curtailing rooftop solar: 0.2 MW (battery charging, reactor at its 28.2 MW floor)
+07:13:11 steam bypass below the reactor's floor: 0.6 MW (no rooftop solar left to curtail)
+07:53:52 steam bypass below the reactor's floor ended after 40 min (peak 0.9 MW, 0.13 MWh)
+07:55:01 steam bypass below the reactor's floor: 0.5 MW (no rooftop solar left to curtail)
+18:25:24 curtailing rooftop solar ended after 671 min (peak 8.5 MW, 56.88 MWh)
+19:22:32 steam bypass below the reactor's floor ended after 687 min (peak 2.9 MW, 12.74 MWh)
+19:25:40 steam bypass below the reactor's floor: 0.5 MW (no rooftop solar left to curtail)
+19:38:48 steam bypass below the reactor's floor ended after 12 min (peak 0.6 MW, 0.01 MWh)
+19:42:08 steam bypass below the reactor's floor: 0.5 MW (no rooftop solar left to curtail)
+19:43:14 steam bypass below the reactor's floor ended after 0 min (peak 0.5 MW, 0.00 MWh)
+22:22:02 steam bypass below the reactor's floor: 0.6 MW (no rooftop solar left to curtail)
+00:00:00 plan: need 16.1-25.8 MW (peak 25.8 at 07:00), 2 of 2 reactor modules (56.4 MW, floor 28.2 MW), reactor 28.2-28.2 MW, battery to 80% by 07:00, 24 h below the floor

@@ -13,8 +13,8 @@ START = pd.Timestamp("2024-08-20 22:00", tz="UTC")
 BY_KEY = {s.key: s for s in SCENARIOS}
 
 
-def test_there_are_the_eight_scenarios_of_the_brief():
-    assert [s.key for s in SCENARIOS] == list("abcdefgh")
+def test_there_are_the_eight_scenarios_of_the_brief_plus_a_module_trip():
+    assert [s.key for s in SCENARIOS] == list("abcdefgh") + ["h2"]
     assert all((s.event_at is None) == (s.key in "ab") for s in SCENARIOS)
 
 
@@ -77,12 +77,26 @@ def test_the_reactor_trip_is_an_equipment_event():
     tripped = []
 
     class Equipment:
-        def trip_reactor(self, why):
-            tripped.append(why)
+        def trip_reactor(self, why, module=None):
+            tripped.append(module)
 
     for happen in events[600]:
         happen(Equipment())
-    assert tripped
+    assert tripped == [None]                                    # h: the whole plant
+
+
+def test_h2_trips_only_one_module():
+    demand, solar = city()
+    events = apply_event(BY_KEY["h2"], demand, solar, {}, 7200, 600)
+    tripped = []
+
+    class Equipment:
+        def trip_reactor(self, why, module=None):
+            tripped.append(module)
+
+    for happen in events[600]:
+        happen(Equipment())
+    assert tripped == ["module_1"]
 
 
 def test_cut_text_says_who_why_and_how_long():

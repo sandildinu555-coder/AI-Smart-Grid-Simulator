@@ -1,0 +1,34 @@
+{
+ "card": {
+  "key": "h2",
+  "title": "One reactor module trips",
+  "describe": "ONE of the two running modules trips at the evening peak and stays off; the other carries on",
+  "lowest_hz": 59.621735176704235,
+  "highest_hz": 60.04769431872147,
+  "worst_rocof": -0.7653562091700081,
+  "unserved_kwh": 0.0,
+  "backup_kwh": 0.0,
+  "deferred_kwh": 14839.549856278967,
+  "cut": {},
+  "dc_paused_min": 71.7,
+  "dc_backup_min": 0.0,
+  "curtailed_kwh": 0.0,
+  "ramped_mw": 25.760244639982776,
+  "dumped_mwh": 0.0003977682593783812,
+  "nuclear_min": 18.11670614299468,
+  "nuclear_max": 35.18563643702803,
+  "modules": 2,
+  "breaks": {
+   "frequency_s": 0.0,
+   "flywheel_s": 0,
+   "battery_s": 0,
+   "blackout": false
+  },
+  "break_total": 0.0,
+  "decisions": 4
+ },
+ "decisions": [
+  "18:00:01 REACTOR MODULE 1 TRIPPED: the data center stays on the grid; the other module (28.2 MW now) and storage hold the grid",
+  "18:48:18 data center: pause training jobs (-12.9 MW within 30 s), 0.6 MW short (the battery can't carry the whole gap for long)"
+ ]
+}

@@ -19,6 +19,7 @@ def test_an_empty_command_changes_nothing():
     command = Command()
     assert command.nuclear_setpoint_mw is None and command.battery_mw is None and command.flywheel_mw is None
     assert command.open_breakers == () and command.arm_on_reactor_trip is None
+    assert command.arm_on_module_trip is None and command.nuclear_modules is None
 
 
 def test_messages_are_frozen():

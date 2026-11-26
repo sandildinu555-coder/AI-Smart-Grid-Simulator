@@ -3,22 +3,27 @@
     python scripts/size_grid.py            (about 1 minute: it writes LIVE's 2026 weather)
 
 A power company sizes its plant from its history and checks the datasheets
-(config/grid.yaml) against the result. This script prints five checks and the
+(config/grid.yaml) against the result. This script prints six checks and the
 datasheet table:
 
-  1. REACTOR    rated MW = the peak total demand with ZERO solar x 1.15 (the
-                brief's rule: the night-time peak plus a 15 % margin), for the
-                2024 replay and for LIVE 2026 (30 MW of servers, on the weather
-                LSTM's 2026 and on 2024's recorded weather)
-  2. MIDDAY     how often the need falls below the reactor's 50 % floor: the
-                surplus the battery absorbs first and curtailment ends
-  3. BATTERY    a size from the 2024 forecast errors (the brain's saved
-                forecaster): power = the 99th percentile of the hourly
-                under-forecast, energy = one hour at that power
-  4. FLYWHEELS  total power >= the biggest credible sudden change that is not
-                a reactor trip: the data center falling to 10 % of its load
-  5. TRIP       what a reactor trip needs: the lost output minus the
-                flywheels = the load protection must remove in the same instant
+  1. REACTOR    the plant covers the whole city with ZERO solar in LIVE 2026:
+                peak total demand x 1.15 (the brief's 15 % margin), shared by
+                the plant's modules (2), each rounded up
+  2. MODULES    on how many 2024 days one module is enough (the daily
+                planner's rule), and the surplus below the running modules'
+                floor that the battery soaks up first and curtailment (or
+                steam bypass) ends. With a what-if: one module + the battery
+  3. BATTERY    the configured 10 MW / 20 MWh against the 2024 forecast misses
+                (the brain's saved forecaster) and against the midday surplus
+  4. FLYWHEELS  the flywheels alone hold the first second of the biggest
+                credible sudden change that is not a reactor trip (the data
+                center falling to 10 %) until the battery takes over:
+                flywheels >= that change - the battery's power
+  5. MODULE TRIP  one module trips at the peak: can storage and the other
+                module cover it at once, and for how long?
+  6. PLANT TRIP   both modules trip: the load protection must remove in the
+                same instant
+  7. ROTORS     the flywheels' physical speed (rpm and rad/s)
 
 World side: it reads the city's dataset and the engine's models, and the
 brain's saved forecaster (as a planning tool, like a utility's planners).
@@ -37,6 +42,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MARGIN = 1.15                      # the brief: cover the peak with zero solar + 15 %
 LIVE_YEAR, LIVE_SERVERS_KW = 2026, 30_000.0
 DC_DROP_TO = 0.10                  # scenario d: the data center falls to 10 % of its load
+LEAD_BANK_MW = 4.0                 # the lead bank keeps its 4 MW (inertia + small corrections)
+OLD_PLANT_MW = 40.6                # stage 5's single reactor, for comparison
 
 
 def up(x: float, step: float = 0.1) -> float:
@@ -50,7 +57,7 @@ def section(title: str):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 1. THE REACTOR: the peak with zero solar, plus 15 %
+# 1. THE REACTOR: LIVE 2026's peak with zero solar, plus 15 %, in two modules
 # ═══════════════════════════════════════════════════════════════════════════
 
 def live_year_demand(year: int = LIVE_YEAR) -> pd.DataFrame:
@@ -71,7 +78,7 @@ def live_year_demand(year: int = LIVE_YEAR) -> pd.DataFrame:
                          "data_center_kw": dc, "temp_c": table["temp_c"]}, index=table.index)
 
 
-def reactor(dataset: pd.DataFrame, live: pd.DataFrame) -> dict:
+def reactor(dataset: pd.DataFrame, live: pd.DataFrame, sheets: dict) -> dict:
     from smart_grid.virtual_city_engine import data_center
 
     y2024 = dataset[dataset["date"] >= "2024-01-01"]
@@ -79,151 +86,231 @@ def reactor(dataset: pd.DataFrame, live: pd.DataFrame) -> dict:
     live_total = live[["houses_kw", "business_kw", "data_center_kw"]].sum(axis=1) / 1000
     dc_2026_on_2024 = data_center.power_kw(y2024["temp_c"].to_numpy(), LIVE_SERVERS_KW)["total_kw"]
     peak_2026_on_2024 = (y2024["town_kw"].to_numpy() + dc_2026_on_2024).max() / 1000
-    section("1. REACTOR: rated = peak total demand with ZERO solar x 1.15")
+    n = int(sheets["nuclear_plant"]["modules"])
+    section(f"1. REACTOR: the plant covers the city with ZERO solar in LIVE {LIVE_YEAR}, x 1.15, in {n} modules")
     rows = [("2024 replay (recorded)", peak_2024, y2024.loc[y2024["total_kw"].idxmax(), "local_time"]),
             (f"LIVE {LIVE_YEAR} (weather LSTM, 30 MW of servers)", live_total.max(),
              str(live_total.idxmax().tz_convert("America/Chicago"))),
             (f"{LIVE_YEAR} servers on 2024's recorded weather", peak_2026_on_2024, "(a hotter-year check)")]
     for label, peak, when in rows:
-        print(f"  {label:<48} peak {peak:6.2f} MW -> rated {up(peak * MARGIN):5.1f} MW   at {when}")
-    rated_2024 = up(peak_2024 * MARGIN)
-    rated_2026 = up(max(live_total.max(), peak_2026_on_2024) * MARGIN)
-    print(f"\n  RECOMMENDATION: {rated_2024:.1f} MW for the 2024 stress tests (config/grid.yaml);")
-    print(f"  {rated_2026:.1f} MW before LIVE {LIVE_YEAR}: add a second module of ~{rated_2026 - rated_2024:.0f} MW.")
-    print(f"  WHY not build {rated_2026:.0f} MW now: its 50 % floor ({rated_2026 / 2:.1f} MW) would sit above what 2024 needs")
-    return {"peak_2024": peak_2024, "rated_2024": rated_2024, "rated_2026": rated_2026}
+        print(f"  {label:<48} peak {peak:6.2f} MW -> x 1.15 = {up(peak * MARGIN):5.1f} MW   at {when}")
+    plant = up(max(live_total.max(), peak_2026_on_2024) * MARGIN)
+    module = up(plant / n)
+    print(f"\n  RECOMMENDATION: the plant {plant:.1f} MW = {n} modules of {module:.1f} MW ({n * module:.1f} MW installed)")
+    print(f"  config/grid.yaml has {n} x {sheets['nuclear_plant']['module_rated_mw']} MW")
+    print(f"  one module: floor {module * sheets['nuclear_plant']['min_fraction']:.1f} MW, "
+          f"quick step {module * sheets['nuclear_plant']['step_fraction']:.2f} MW, "
+          f"ramp {module * sheets['nuclear_plant']['ramp_fraction_per_min']:.2f} MW/min")
+    return {"peak_2024": peak_2024, "plant": plant, "module": module}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 2. MIDDAY: when the need falls below the reactor's floor
+# 2. MODULES: one or two each day, and the surplus below the floor
 # ═══════════════════════════════════════════════════════════════════════════
 
-def midday(log: pd.DataFrame, sheets: dict, rated_2026: float) -> dict:
-    need = log["nuclear_needed_kw"] / 1000
+def modules_per_day(log: pd.DataFrame, sheets: dict, brain: dict) -> dict:
+    """The daily planner's rule on 2024 (with a perfect forecast), and the surplus below the floor."""
+    nuc = sheets["nuclear_plant"]
+    module, n = float(nuc["module_rated_mw"]), int(nuc["modules"])
+    floor_one = module * float(nuc["min_fraction"])
+    margin = 1.0 + float(brain["controller"]["planner"]["one_module_margin"])
     in_2024 = log["local_time"].str[:4] == "2024"
-    floor = sheets["nuclear_plant"]["rated_mw"] * sheets["nuclear_plant"]["min_fraction"]
-    surplus = (floor - need[in_2024]).clip(lower=0)
-    days = log.loc[in_2024, "local_time"].str[:10]
-    daily = surplus.groupby(days.to_numpy()).sum()                         # MWh per day (1 h rows)
-    share_2026 = float((need[in_2024] < rated_2026 / 2).mean())
-    section(f"2. MIDDAY: need below the reactor's 50 % floor ({floor:.1f} MW), 2024")
-    print(f"  need 2024: min {need[in_2024].min():.1f}, mean {need[in_2024].mean():.1f}, max {need[in_2024].max():.1f} MW")
-    print(f"  hours below the floor: {int((surplus > 0).sum())} ({(surplus > 0).mean():.1%}), "
-          f"on {int((daily > 0).sum())} days; worst surplus {surplus.max():.1f} MW")
-    print(f"  surplus energy on those days: median {daily[daily > 0].median():.1f} MWh, max {daily.max():.1f} MWh")
-    print(f"  (a {rated_2026:.0f} MW plant would sit above the 2024 need in {share_2026:.0%} of hours)")
-    print("  -> the battery charges first; curtailing rooftop solar is the last step (stage 4)")
-    return {"surplus_days": int((daily > 0).sum()), "surplus_max_mwh": float(daily.max())}
+    need = (log.loc[in_2024, "nuclear_needed_kw"] / 1000).to_numpy()
+    days = log.loc[in_2024, "local_time"].str[:10].to_numpy()
+    frame = pd.DataFrame({"day": days, "need": need})
+    peaks = frame.groupby("day")["need"].transform("max")
+    running = np.minimum(np.ceil(peaks * margin / module), n).clip(lower=1)
+    floor = running * floor_one
+    surplus = (floor - frame["need"]).clip(lower=0)                      # MW below the floor (1 h rows: MWh)
+    old_surplus = (OLD_PLANT_MW * float(nuc["min_fraction"]) - frame["need"]).clip(lower=0)
+    one_days = int((frame.assign(r=running).groupby("day")["r"].first() == 1).sum())
+    # WHAT IF: one module whenever ONE module + the battery can carry the day's peak
+    # (the battery covering the hours above the module, from 80 % down to its 30 % floor).
+    bat = sheets["battery"]
+    b = brain["controller"]["battery"]
+    usable = (float(b["before_peak"]) - float(b["normal_floor"])) * float(bat["energy_mwh"])
+    above = (frame["need"] - module / margin).clip(lower=0)
+    per_day = frame.assign(above=above).groupby("day").agg(peak=("need", "max"), above=("above", "sum"))
+    one_plus_battery = (per_day["peak"] <= module / margin + float(bat["power_mw"])) & (per_day["above"] <= usable)
+    whatif_running = frame["day"].map(lambda d: 1 if one_plus_battery[d] else n)
+    whatif_surplus = (whatif_running * floor_one - frame["need"]).clip(lower=0)
+    section("2. MODULES: one or two each day (the daily planner's rule), 2024 with a perfect forecast")
+    print(f"  need 2024: min {need.min():.1f}, mean {need.mean():.1f}, max {need.max():.1f} MW")
+    print(f"  rule: one module when the day's peak x {margin:.2f} <= {module:.1f} MW")
+    print(f"  -> one module on {one_days} days (floor {floor_one:.1f} MW), two on {len(per_day) - one_days} days "
+          f"(floor {2 * floor_one:.1f} MW)")
+    print(f"  hours below the running floor: {int((surplus > 0).sum())} of {len(surplus)} ({(surplus > 0).mean():.0%}); "
+          f"surplus {surplus.sum():,.0f} MWh in the year")
+    print(f"  (stage 5's single {OLD_PLANT_MW} MW reactor, floor {OLD_PLANT_MW / 2:.1f} MW: "
+          f"{int((old_surplus > 0).sum())} hours, {old_surplus.sum():,.0f} MWh)")
+    print(f"  WHAT IF one module + the battery when they can carry the peak (<= {usable:.0f} MWh above the module):")
+    print(f"     one module on {int(one_plus_battery.sum())} days; surplus {whatif_surplus.sum():,.0f} MWh in the year")
+    print("  -> the battery soaks up surplus first (up to 80 %); then rooftop solar is curtailed;")
+    print("     at night (no solar) the only way down is steam bypass: wasted heat")
+    return {"one_days": one_days, "surplus_mwh": float(surplus.sum()), "old_surplus_mwh": float(old_surplus.sum()),
+            "whatif_days": int(one_plus_battery.sum()), "whatif_surplus_mwh": float(whatif_surplus.sum())}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 3. BATTERY: from the 2024 forecast errors
+# 3. BATTERY: the configured size against the forecast misses
 # ═══════════════════════════════════════════════════════════════════════════
 
-def battery(log_brain: pd.DataFrame, forecast: pd.DataFrame, sheets: dict) -> dict:
-    from smart_grid.grid_brain.brain_data import load_brain_config
+def battery(log_brain: pd.DataFrame, forecast: pd.DataFrame, sheets: dict, brain: dict) -> dict:
     from smart_grid.grid_brain.nuclear_forecast import build_samples, load_forecaster, split_samples
 
-    config = load_brain_config()
     model = load_forecaster()
     samples = build_samples(log_brain, forecast)
-    test = split_samples(samples, {"test": config["nuclear_forecast"]["split"]["test"]}, config["site"]["timezone"])["test"]
+    test = split_samples(samples, {"test": brain["nuclear_forecast"]["split"]["test"]}, brain["site"]["timezone"])["test"]
     shortfall = np.maximum(test.actual - model.predict(test), 0.0).ravel() / 1000      # MW the plan missed
     p99 = float(np.percentile(shortfall, 99))
-    plant = sheets["nuclear_plant"]
-    step = plant["rated_mw"] * plant["step_fraction"]
-    ramp_per_min = plant["rated_mw"] * plant["ramp_fraction_per_min"]
-    power = up(p99, 1.0)
-    bridge_mwh = max(power - step, 0.0) ** 2 / (2 * ramp_per_min) / 60      # triangle: the gap while the reactor ramps
-    section(f"3. BATTERY: from the 2024 forecast errors ({type(model).__name__}, {model.name})")
+    bat = sheets["battery"]
+    b = brain["controller"]["battery"]
+    window = (float(b["normal_ceiling"]) - float(b["normal_floor"])) * float(bat["energy_mwh"])
+    section(f"3. BATTERY: {bat['power_mw']:.0f} MW / {bat['energy_mwh']:.0f} MWh against the 2024 forecast misses")
     print(f"  hourly under-forecast (shortfall) 2024: mean {shortfall.mean():.2f}, 99th percentile {p99:.2f}, "
           f"worst {shortfall.max():.2f} MW")
-    print(f"  power  = 99th percentile, rounded up         -> {power:.0f} MW")
-    print(f"  energy = one hour at that power (ASSUMPTION)  -> {power:.0f} MWh")
-    if bridge_mwh > 0:
-        print(f"  (bridging while the reactor ramps needs {bridge_mwh * 1000:.0f} kWh; the hour is for misses that last)")
-    else:
-        print(f"  (the reactor's quick step, {step:.1f} MW in seconds, already covers that miss; it then ramps "
-              f"{ramp_per_min:.1f} MW/min. The hour is for misses that last)")
-    print(f"  config/grid.yaml has {sheets['battery']['power_mw']:.0f} MW / {sheets['battery']['energy_mwh']:.0f} MWh")
-    return {"p99": p99, "power": power}
+    print(f"  power: {bat['power_mw']:.0f} MW = {bat['power_mw'] / p99:.1f} x the 99th percentile miss "
+          f"(stage 5's 3 MW was sized to exactly that)")
+    print(f"  energy the brain may use normally (30-80 %): {window:.0f} MWh = {window / p99:.1f} h of the 99th percentile miss")
+    print(f"  emergency reserve (10-30 %): {(float(b['normal_floor']) - float(bat['soc_limits'][0])) * float(bat['energy_mwh']):.0f} MWh")
+    return {"p99": p99}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 4-5. FLYWHEELS and the REACTOR TRIP: the fast seconds
+# 4. FLYWHEELS: the first second, until the battery takes over
 # ═══════════════════════════════════════════════════════════════════════════
 
-def fast_seconds(dataset: pd.DataFrame, live: pd.DataFrame, log: pd.DataFrame, sheets: dict) -> dict:
+def flywheels(dataset: pd.DataFrame, live: pd.DataFrame, log: pd.DataFrame, sheets: dict) -> dict:
     y2024 = dataset[dataset["date"] >= "2024-01-01"]
     drop_2024 = (1 - DC_DROP_TO) * y2024["data_center_kw"].max() / 1000
     drop_2026 = (1 - DC_DROP_TO) * live["data_center_kw"].max() / 1000
     solar_max = log.loc[log["local_time"].str[:4] == "2024", "rooftop_solar_kw"].max() / 1000
     fly = sheets["flywheels"]
     unit_kw = fly["unit"]["power_kw"]
+    bat_mw = float(sheets["battery"]["power_mw"])
     fleet_mw = sum(bank["units"] for bank in fly["banks"]) * unit_kw / 1000
-    section("4. FLYWHEELS: total power >= the biggest credible sudden change (not a reactor trip)")
-    print(f"  data center falls to 10 %, 2024:          -{drop_2024:5.1f} MW at once   (the biggest)")
-    print(f"  data center falls to 10 %, LIVE {LIVE_YEAR}:     -{drop_2026:5.1f} MW at once")
+    biggest = max(drop_2024, drop_2026)
+    need_mw = up(biggest - bat_mw, 1.0)
+    reserve_each = up((need_mw - LEAD_BANK_MW) / 2, 1.0)
+    section("4. FLYWHEELS: hold the first second of the biggest sudden change, until the battery takes over")
+    print(f"  data center falls to 10 %, 2024:          -{drop_2024:5.1f} MW at once")
+    print(f"  data center falls to 10 %, LIVE {LIVE_YEAR}:     -{drop_2026:5.1f} MW at once   (the biggest)")
     print(f"  fault in one house tile (scenario c):     + 5.0 MW at once")
-    print(f"  cloud: rooftop solar -80 % in 60 s:       +{0.8 * solar_max:5.1f} MW over a minute (slower: the battery can follow)")
-    print(f"  RECOMMENDATION: >= {up(drop_2024, 1.0):.0f} MW for 2024, >= {up(drop_2026, 1.0):.0f} MW before LIVE {LIVE_YEAR}")
-    print(f"  config/grid.yaml has {fleet_mw:.0f} MW in 3 banks ({' + '.join(str(b['units'] * unit_kw // 1000) for b in fly['banks'])} MW)")
+    print(f"  cloud: rooftop solar -80 % in 60 s:       +{0.8 * solar_max:5.1f} MW over a minute (the battery can follow)")
+    print(f"  the battery answers within ~1.2 s (the brain's next second + its 0.2 s inverter lag) with {bat_mw:.0f} MW")
+    print(f"  RECOMMENDATION: flywheels >= {biggest:.1f} - {bat_mw:.0f} = {need_mw:.0f} MW: lead {LEAD_BANK_MW:.0f} MW + "
+          f"2 reserves of {reserve_each:.0f} MW = {LEAD_BANK_MW + 2 * reserve_each:.0f} MW (stage 5 had 24 MW)")
+    print(f"  config/grid.yaml has {fleet_mw:.0f} MW in 3 banks "
+          f"({' + '.join(str(b['units'] * unit_kw // 1000) for b in fly['banks'])} MW). "
+          "The stress tests check every safety limit with it (scenario d is the one to watch)")
+    return {"dc_drop_2024": drop_2024, "dc_drop_2026": drop_2026, "fleet_mw": fleet_mw,
+            "recommended_mw": LEAD_BANK_MW + 2 * reserve_each}
 
-    need = log["nuclear_needed_kw"] / 1000
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 5-6. TRIPS: one module, then the whole plant
+# ═══════════════════════════════════════════════════════════════════════════
+
+def trips(dataset: pd.DataFrame, log: pd.DataFrame, sheets: dict, brain: dict) -> dict:
+    nuc, bat = sheets["nuclear_plant"], sheets["battery"]
+    module = float(nuc["module_rated_mw"])
+    step = module * float(nuc["step_fraction"])
+    ramp = module * float(nuc["ramp_fraction_per_min"])
+    fleet_mw = sum(bank["units"] for bank in sheets["flywheels"]["banks"]) * sheets["flywheels"]["unit"]["power_kw"] / 1000
     in_2024 = log["local_time"].str[:4] == "2024"
-    lost = need[in_2024].max()
+    peak = (log.loc[in_2024, "nuclear_needed_kw"] / 1000).max()
+    lost = peak / 2                                   # two modules share the peak equally
+    cover = fleet_mw + float(bat["power_mw"]) + step
+    gap_for_good = max(peak - module, 0.0)            # what one module can never cover
+    b = brain["controller"]["battery"]
+    stored = (float(b["before_peak"]) - float(b["emergency_floor"])) * float(bat["energy_mwh"])
+    section("5. MODULE TRIP: one module trips at the 2024 peak")
+    print(f"  the 2024 peak need {peak:.1f} MW, shared: each module makes {lost:.1f} MW")
+    print(f"  at once: flywheels {fleet_mw:.0f} MW + battery {bat['power_mw']:.0f} MW + the other module's quick step "
+          f"{step:.2f} MW = {cover:.1f} MW  -> {'covered' if cover >= lost else 'NOT covered: arm the data center'}")
+    print(f"  then the other module ramps {ramp:.2f} MW/min up to {module:.1f} MW: {gap_for_good:.1f} MW it can never cover")
+    if gap_for_good > 0:
+        print(f"  the battery (80 % -> 10 % in an emergency = {stored:.0f} MWh) carries that for "
+              f"{stored / gap_for_good * 60:.0f} min; the brain pauses data center training once it would last < "
+              f"{b['hold_minutes']} min")
+    print("  -> the brain re-checks every second whether one module makes more than storage + the other module")
+    print("     can cover at once, and arms the data center for a module trip only then")
+
+    y2024 = dataset[dataset["date"] >= "2024-01-01"]
     dc_min_2024 = y2024["data_center_kw"].min() / 1000
-    section("5. REACTOR TRIP: the one event storage alone can't hold")
-    print(f"  a trip loses the reactor's whole output: up to {lost:.1f} MW (the 2024 peak need)")
+    section("6. PLANT TRIP: both modules trip, the one event storage alone can't hold")
+    print(f"  a trip of both modules loses the plant's whole output: up to {peak:.1f} MW (the 2024 peak need)")
     print(f"  the flywheels cover {fleet_mw:.0f} MW within the second; the battery is dispatched by the brain (1 s later)")
-    print(f"  so up to {lost - fleet_mw:.1f} MW of load must leave IN THE SAME INSTANT, before any brain can act")
+    print(f"  so up to {peak - fleet_mw:.1f} MW of load must leave IN THE SAME INSTANT, before any brain can act")
     print(f"  -> the brain ARMS a remedial action scheme: protection sends the data center to its own")
-    print(f"     generators the moment the reactor trips (it draws at least {dc_min_2024:.1f} MW in 2024)")
-    print("  -> without it, the frequency falls below the 58.5 Hz trip band (tests/grid_assets/test_grid.py)")
-    return {"dc_drop_2024": drop_2024, "dc_drop_2026": drop_2026, "fleet_mw": fleet_mw, "trip_lost": lost}
+    print(f"     generators the moment the plant trips (it draws at least {dc_min_2024:.1f} MW in 2024)")
+    return {"module_trip_lost": lost, "module_trip_cover": cover, "plant_trip_lost": peak}
+
+
+def rotors(sheets: dict):
+    unit = sheets["flywheels"]["unit"]
+    fly = sheets["flywheels"]
+    max_rpm = float(unit["max_rpm"])
+    w_max = max_rpm * 2 * math.pi / 60
+    full_j = float(unit["usable_energy_kwh"]) / (fly["speed_band"][1] ** 2 - fly["speed_band"][0] ** 2) * 3.6e6
+    inertia = 2 * full_j / w_max ** 2
+    section("7. ROTORS: one Beacon Gen4 flywheel's physical speed")
+    print(f"  maximum {max_rpm:,.0f} rpm = {w_max:,.0f} rad/s; full-speed energy {full_j / 3.6e6:.1f} kWh "
+          f"-> I = 2E / w^2 = {inertia:.0f} kg m^2")
+    for label, s in (("floor", fly["speed_band"][0]), ("low warning", fly["low_warning_speed"]),
+                     ("normal", fly["normal_speed"]), ("warning", fly["warning_speed"]), ("maximum", fly["speed_band"][1])):
+        print(f"  {label:<12} {s:4.0%} = {s * max_rpm:7,.0f} rpm = {s * w_max:6,.0f} rad/s, "
+              f"{s * s * full_j / 3.6e6:5.1f} kWh stored")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # The datasheet table
 # ═══════════════════════════════════════════════════════════════════════════
 
-def datasheet_table(sheets: dict):
+def datasheet_table(sheets: dict, brain: dict):
     nuc, bat, fly, grid = sheets["nuclear_plant"], sheets["battery"], sheets["flywheels"], sheets["grid"]
     unit = fly["unit"]
+    b = brain["controller"]["battery"]
+    module = nuc["module_rated_mw"]
     usable = lambda units: units * unit["usable_energy_kwh"] / 1000
     rows = [
-        ("Reactor", "rated power", f"{nuc['rated_mw']} MW", "size_grid.py: 2024 peak x 1.15"),
-        ("", "minimum", f"{nuc['min_fraction']:.0%} = {nuc['rated_mw'] * nuc['min_fraction']:.1f} MW", "brief"),
-        ("", "ramp", f"{nuc['ramp_fraction_per_min']:.0%}/min = {nuc['rated_mw'] * nuc['ramp_fraction_per_min']:.2f} MW/min", "brief"),
-        ("", "quick step", f"{nuc['step_fraction']:.0%} = {nuc['rated_mw'] * nuc['step_fraction']:.2f} MW, tau {nuc['step_time_constant_s']} s", "brief; tau ASSUMPTION"),
-        ("", "steam bypass", f"{nuc['bypass_fraction']:.0%} = {nuc['rated_mw'] * nuc['bypass_fraction']:.2f} MW, tau {nuc['bypass_time_constant_s']} s", "ASSUMPTION"),
+        ("Reactor", "modules", f"{nuc['modules']} x {module} MW = {nuc['modules'] * module:.1f} MW",
+         "size_grid.py: LIVE 2026 peak x 1.15"),
+        ("", "minimum (each)", f"{nuc['min_fraction']:.0%} = {module * nuc['min_fraction']:.1f} MW", "brief"),
+        ("", "ramp (each)", f"{nuc['ramp_fraction_per_min']:.0%}/min = {module * nuc['ramp_fraction_per_min']:.2f} MW/min", "brief"),
+        ("", "quick step (each)", f"{nuc['step_fraction']:.0%} = {module * nuc['step_fraction']:.2f} MW, tau {nuc['step_time_constant_s']} s", "brief; tau ASSUMPTION"),
+        ("", "steam bypass (each)", f"{nuc['bypass_fraction']:.0%} = {module * nuc['bypass_fraction']:.2f} MW, tau {nuc['bypass_time_constant_s']} s", "ASSUMPTION"),
         ("", "over-speed governor", f"{nuc['overspeed_droop']:.0%} droop, deadband {nuc['overspeed_deadband_hz']} Hz", "ASSUMPTION"),
-        ("", "inertia H", f"{nuc['inertia_h_s']} s", "ASSUMPTION (steam units 2-9 s)"),
-        ("Battery", "power / energy", f"{bat['power_mw']} MW / {bat['energy_mwh']} MWh", "ASSUMPTION; size_grid.py checks"),
+        ("", "inertia H (each)", f"{nuc['inertia_h_s']} s on {module} MW", "ASSUMPTION (steam units 2-9 s)"),
+        ("", "start a module", f"{nuc['start_hours']:.0f} h, then 10 min loading to its floor", "ASSUMPTION"),
+        ("Battery", "power / energy", f"{bat['power_mw']:.0f} MW / {bat['energy_mwh']:.0f} MWh", "brief (stage 6)"),
         ("", "round trip", f"{bat['round_trip_efficiency']:.0%}", "ASSUMPTION (Li-ion 85-90 %)"),
-        ("", "state of charge", f"{bat['soc_limits'][0]:.0%}-{bat['soc_limits'][1]:.0%}", "brief"),
-        ("Flywheels", "unit", f"{unit['power_kw']} kW / {unit['usable_energy_kwh']} kWh usable", "Beacon Gen4"),
+        ("", "hard limits", f"{bat['soc_limits'][0]:.0%}-{bat['soc_limits'][1]:.0%}", "brief"),
+        ("", "brain's rules", f"rest {b['rest_band'][0]:.0%}-{b['rest_band'][1]:.0%}, floor {b['normal_floor']:.0%} "
+                              f"(10 % emergency), ceiling {b['normal_ceiling']:.0%}", "brain.yaml"),
+        ("Flywheels", "unit", f"{unit['power_kw']} kW / {unit['usable_energy_kwh']} kWh usable, max {unit['max_rpm']:,} rpm",
+         "Beacon Gen4"),
     ]
     for bank in fly["banks"]:
         rows.append(("", f"bank {bank['name']}", f"{bank['units']} units = {bank['units'] * unit['power_kw'] / 1000:.0f} MW / "
                                                  f"{usable(bank['units']):.2f} MWh", "size_grid.py"))
     rows += [
-        ("", "speed band", f"{fly['speed_band'][0]:.0%}-{fly['speed_band'][1]:.0%}, normal {fly['normal_speed']:.0%}, "
-                           f"warning {fly['warning_speed']:.0%}", "brief"),
+        ("", "speed band", f"{fly['speed_band'][0]:.0%}-{fly['speed_band'][1]:.0%}, normal {fly['normal_speed']:.0%} "
+                           f"({fly['normal_speed'] * unit['max_rpm']:,.0f} rpm), warning {fly['warning_speed']:.0%}", "brief"),
         ("", "standby loss", f"{fly['standby_loss_fraction']:.0%} of rated", "brief"),
         ("", "lead response", f"deadband {fly['lead_response']['deadband_hz']} Hz, full at +{fly['lead_response']['full_power_at_hz']} Hz, "
-                              f"H {fly['lead_response']['synthetic_inertia_h_s']} s", "ASSUMPTION"),
+                              f"{fly['lead_response']['synthetic_inertia_mws']} MW s", "ASSUMPTION"),
         ("", "reserve response", f"deadband {fly['reserve_response']['deadband_hz']} Hz, full at +{fly['reserve_response']['full_power_at_hz']} Hz", "ASSUMPTION"),
         ("Grid", "frequency bands", f"normal {grid['frequency_hz']['normal_band']}, safe {grid['frequency_hz']['safe_band']}", "ASSUMPTION"),
         ("", "trip band", f"{grid['frequency_hz']['trip_band']} Hz", "ASSUMPTION"),
-        ("", "load damping D / motors H", f"{grid['load_damping']} / {grid['motor_inertia_h_s']} s", "ASSUMPTION"),
+        ("", "load damping D / motors", f"{grid['load_damping']} / {grid['motor_inertia_mws']} MW s", "ASSUMPTION"),
         ("Breakers", "backup generators", "hospital, police, town hall: 10 s; data center: UPS + 10 s", "NFPA 110 Type 10"),
         ("", "data center", f"training {sheets['breakers']['data_center']['training_share']:.0%} pausable in "
                             f"{sheets['breakers']['data_center']['pause_time_s']:.0f} s", "ASSUMPTION"),
     ]
     section("DATASHEETS (config/grid.yaml)")
     for equipment, item, value, source in rows:
-        print(f"  {equipment:<10} {item:<26} {value:<52} {source}")
+        print(f"  {equipment:<10} {item:<24} {value:<58} {source}")
 
 
 def main() -> int:
@@ -232,16 +319,18 @@ def main() -> int:
     from smart_grid.virtual_city_engine.engine import load_dataset
 
     sheets = load_datasheets()
+    brain = load_brain_config()
     dataset = load_dataset()
     log = pd.read_csv(ROOT / "data_for_brain" / "meter_log_hourly.csv")
     print(f"Writing LIVE {LIVE_YEAR}'s weather with the LSTM and its demand...")
     live = live_year_demand()
-    sizes = reactor(dataset, live)
-    midday(log, sheets, sizes["rated_2026"])
-    config = load_brain_config()
-    battery(load_meter_log(config), load_weather_forecast(config), sheets)
-    fast_seconds(dataset, live, log, sheets)
-    datasheet_table(sheets)
+    reactor(dataset, live, sheets)
+    modules_per_day(log, sheets, brain)
+    battery(load_meter_log(brain), load_weather_forecast(brain), sheets, brain)
+    flywheels(dataset, live, log, sheets)
+    trips(dataset, log, sheets, brain)
+    rotors(sheets)
+    datasheet_table(sheets, brain)
     return 0
 
 

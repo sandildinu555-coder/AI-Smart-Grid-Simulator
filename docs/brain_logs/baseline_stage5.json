@@ -1,0 +1,341 @@
+{
+ "equipment": "one 40.6 MW reactor, 3 MW / 3 MWh battery, 24 MW of flywheels (lead 4 + 10 + 10)",
+ "cards": [
+  {
+   "key": "a",
+   "title": "Normal summer day",
+   "describe": "the 2024 peak day: 35.3 MW of demand at 17:00, 39.7 C",
+   "lowest_hz": 59.963200567255726,
+   "highest_hz": 60.03444167013235,
+   "worst_rocof": -0.04028955151117904,
+   "unserved_kwh": 0.0,
+   "backup_kwh": 0.0,
+   "deferred_kwh": 0.0,
+   "cut": {},
+   "dc_paused_min": 0.0,
+   "dc_backup_min": 0.0,
+   "curtailed_kwh": 0.0,
+   "ramped_mw": 179.75310742177624,
+   "dumped_mwh": 0.0,
+   "nuclear_min": 24.767404175567464,
+   "nuclear_max": 34.72181984567552,
+   "breaks": {
+    "frequency_s": 0.0,
+    "flywheel_s": 0,
+    "battery_s": 0,
+    "blackout": false
+   },
+   "break_total": 0.0,
+   "decisions": 3
+  },
+  {
+   "key": "b",
+   "title": "Normal winter day",
+   "describe": "the January 2024 freeze: -7.1 C at 06:00; 6 sunny hours below the reactor's floor",
+   "lowest_hz": 59.96640007385454,
+   "highest_hz": 60.03250280455401,
+   "worst_rocof": -0.05389161411384094,
+   "unserved_kwh": 0.0,
+   "backup_kwh": 0.0,
+   "deferred_kwh": 0.0,
+   "cut": {},
+   "dc_paused_min": 0.0,
+   "dc_backup_min": 0.0,
+   "curtailed_kwh": 5593.418596516188,
+   "ramped_mw": 129.48082380387916,
+   "dumped_mwh": 0.0,
+   "nuclear_min": 20.2999999002483,
+   "nuclear_max": 28.87182312881728,
+   "breaks": {
+    "frequency_s": 0.0,
+    "flywheel_s": 0,
+    "battery_s": 0,
+    "blackout": false
+   },
+   "break_total": 0.0,
+   "decisions": 9
+  },
+  {
+   "key": "c",
+   "title": "Fault in house tile 7",
+   "describe": "+5 MW sudden jump at the evening peak; the crew fixes it 30 min later",
+   "lowest_hz": 59.76978574437505,
+   "highest_hz": 60.22098232227648,
+   "worst_rocof": 0.655077941895432,
+   "unserved_kwh": 243.38499026823118,
+   "backup_kwh": 0.0,
+   "deferred_kwh": 0.0,
+   "cut": {
+    "homes_07": {
+     "seconds": 1799.9999999994584,
+     "why": "isolate"
+    }
+   },
+   "dc_paused_min": 0.0,
+   "dc_backup_min": 0.0,
+   "curtailed_kwh": 0.0,
+   "ramped_mw": 24.803162126215273,
+   "dumped_mwh": 0.0007586041589309943,
+   "nuclear_min": 30.212011281176277,
+   "nuclear_max": 34.80448278126928,
+   "breaks": {
+    "frequency_s": 0.0,
+    "flywheel_s": 0,
+    "battery_s": 0,
+    "blackout": false
+   },
+   "break_total": 0.0,
+   "decisions": 4
+  },
+  {
+   "key": "d",
+   "title": "Data center drops to 10 %",
+   "describe": "the hottest hour of 2024 (40.4 C), like the July 2024 Virginia load loss; it comes back at 16:00 over 10 min",
+   "lowest_hz": 59.92010891043129,
+   "highest_hz": 60.443945952511434,
+   "worst_rocof": 0.8880242735498834,
+   "unserved_kwh": 0.0,
+   "backup_kwh": 0.0,
+   "deferred_kwh": 0.0,
+   "cut": {},
+   "dc_paused_min": 0.0,
+   "dc_backup_min": 0.0,
+   "curtailed_kwh": 6814.888706949453,
+   "ramped_mw": 34.8583961099992,
+   "dumped_mwh": 2.951495542358785,
+   "nuclear_min": 11.950032698929906,
+   "nuclear_max": 31.57703057498709,
+   "breaks": {
+    "frequency_s": 0.0,
+    "flywheel_s": 0,
+    "battery_s": 0,
+    "blackout": false
+   },
+   "break_total": 0.0,
+   "decisions": 6
+  },
+  {
+   "key": "e",
+   "title": "A cloud passes",
+   "describe": "the sunniest noon of 2024 (9.3 MW of rooftop solar): -80 % in 60 s, back after 15 min",
+   "lowest_hz": 59.95830576797486,
+   "highest_hz": 60.145701210481306,
+   "worst_rocof": 0.2653609490570404,
+   "unserved_kwh": 0.0,
+   "backup_kwh": 0.0,
+   "deferred_kwh": 0.0,
+   "cut": {},
+   "dc_paused_min": 0.0,
+   "dc_backup_min": 0.0,
+   "curtailed_kwh": 7394.837839636393,
+   "ramped_mw": 10.225492684758411,
+   "dumped_mwh": 0.0006842923927345441,
+   "nuclear_min": 18.382366045035422,
+   "nuclear_max": 22.86980609067597,
+   "breaks": {
+    "frequency_s": 0.0,
+    "flywheel_s": 0,
+    "battery_s": 0,
+    "blackout": false
+   },
+   "break_total": 0.0,
+   "decisions": 5
+  },
+  {
+   "key": "f",
+   "title": "Fault inside the hospital",
+   "describe": "+3 MW at the evening peak; the crew fixes it 30 min later",
+   "lowest_hz": 59.807691292427656,
+   "highest_hz": 60.16551907557257,
+   "worst_rocof": 0.433693189461081,
+   "unserved_kwh": 1.163687711305193,
+   "backup_kwh": 208.9409279493987,
+   "deferred_kwh": 0.0,
+   "cut": {
+    "hospital": {
+     "seconds": 1799.9999999994584,
+     "why": "isolate"
+    }
+   },
+   "dc_paused_min": 0.0,
+   "dc_backup_min": 0.0,
+   "curtailed_kwh": 0.0,
+   "ramped_mw": 24.835269817435325,
+   "dumped_mwh": 0.00045168336114662793,
+   "nuclear_min": 30.233235071503792,
+   "nuclear_max": 34.78106157468106,
+   "breaks": {
+    "frequency_s": 0.0,
+    "flywheel_s": 0,
+    "battery_s": 0,
+    "blackout": false
+   },
+   "break_total": 0.0,
+   "decisions": 4
+  },
+  {
+   "key": "g",
+   "title": "Fault inside the school",
+   "describe": "+2 MW on a school morning; the crew fixes it 30 min later",
+   "lowest_hz": 59.863477195749404,
+   "highest_hz": 60.10454377718045,
+   "worst_rocof": 0.25997833242283896,
+   "unserved_kwh": 75.79267256742787,
+   "backup_kwh": 0.0,
+   "deferred_kwh": 0.0,
+   "cut": {
+    "school": {
+     "seconds": 1799.9999999994584,
+     "why": "isolate"
+    }
+   },
+   "dc_paused_min": 0.0,
+   "dc_backup_min": 0.0,
+   "curtailed_kwh": 0.0,
+   "ramped_mw": 22.00915081696376,
+   "dumped_mwh": 0.000171974146911601,
+   "nuclear_min": 24.705824239204397,
+   "nuclear_max": 26.21443057992589,
+   "breaks": {
+    "frequency_s": 0.0,
+    "flywheel_s": 0,
+    "battery_s": 0,
+    "blackout": false
+   },
+   "break_total": 0.0,
+   "decisions": 4
+  },
+  {
+   "key": "h",
+   "title": "Nuclear plant trip",
+   "describe": "the reactor trips at the evening peak and stays off",
+   "lowest_hz": 59.72835156721635,
+   "highest_hz": 60.226338292483845,
+   "worst_rocof": 0.9765735221888716,
+   "unserved_kwh": 16344.669716177918,
+   "backup_kwh": 50195.14743453379,
+   "deferred_kwh": 0.0,
+   "cut": {
+    "homes_01": {
+     "seconds": 6871.000000007465,
+     "why": "shed"
+    },
+    "homes_02": {
+     "seconds": 6901.000000007574,
+     "why": "shed"
+    },
+    "homes_03": {
+     "seconds": 6931.000000007683,
+     "why": "shed"
+    },
+    "homes_04": {
+     "seconds": 6961.000000007793,
+     "why": "shed"
+    },
+    "homes_05": {
+     "seconds": 6991.000000007902,
+     "why": "shed"
+    },
+    "homes_06": {
+     "seconds": 7019.000000008004,
+     "why": "shed"
+    },
+    "homes_07": {
+     "seconds": 7019.000000008004,
+     "why": "shed"
+    },
+    "homes_08": {
+     "seconds": 7019.000000008004,
+     "why": "shed"
+    },
+    "homes_09": {
+     "seconds": 6539.000000006257,
+     "why": "shed"
+    },
+    "homes_10": {
+     "seconds": 6539.000000006257,
+     "why": "shed"
+    },
+    "homes_11": {
+     "seconds": 6539.000000006257,
+     "why": "shed"
+    },
+    "homes_12": {
+     "seconds": 6539.000000006257,
+     "why": "shed"
+    },
+    "homes_13": {
+     "seconds": 6539.000000006257,
+     "why": "shed"
+    },
+    "homes_14": {
+     "seconds": 6539.000000006257,
+     "why": "shed"
+    },
+    "homes_15": {
+     "seconds": 6119.000000004729,
+     "why": "protection"
+    },
+    "homes_16": {
+     "seconds": 6089.00000000462,
+     "why": "protection"
+    },
+    "homes_17": {
+     "seconds": 6059.000000004511,
+     "why": "protection"
+    },
+    "homes_18": {
+     "seconds": 6029.000000004402,
+     "why": "protection"
+    },
+    "homes_19": {
+     "seconds": 5999.000000004293,
+     "why": "protection"
+    },
+    "homes_20": {
+     "seconds": 5971.000000004191,
+     "why": "shed"
+    },
+    "hospital": {
+     "seconds": 595.0000000000667,
+     "why": "protection"
+    },
+    "police": {
+     "seconds": 595.0000000000667,
+     "why": "protection"
+    },
+    "school": {
+     "seconds": 595.0000000000667,
+     "why": "protection"
+    },
+    "town_hall": {
+     "seconds": 595.0000000000667,
+     "why": "protection"
+    },
+    "mall": {
+     "seconds": 7199.000000008658,
+     "why": "shed"
+    },
+    "data_center": {
+     "seconds": 7200.000000008662,
+     "why": "protection"
+    }
+   },
+   "dc_paused_min": 0.0,
+   "dc_backup_min": 120.0,
+   "curtailed_kwh": 0.0,
+   "ramped_mw": 8.387739282280085,
+   "dumped_mwh": 0.0,
+   "nuclear_min": 0.0,
+   "nuclear_max": 33.44795960262704,
+   "breaks": {
+    "frequency_s": 0.0,
+    "flywheel_s": 0,
+    "battery_s": 0,
+    "blackout": false
+   },
+   "break_total": 0.0,
+   "decisions": 51
+  }
+ ]
+}

@@ -3,9 +3,9 @@
   "key": "g",
   "title": "Fault inside the school",
   "describe": "+2 MW on a school morning; the crew fixes it 30 min later",
-  "lowest_hz": 59.863477195749404,
-  "highest_hz": 60.10454377718045,
-  "worst_rocof": 0.25997833242283896,
+  "lowest_hz": 59.87668318903133,
+  "highest_hz": 60.11175987748703,
+  "worst_rocof": 0.21167986883633902,
   "unserved_kwh": 75.79267256742787,
   "backup_kwh": 0.0,
   "deferred_kwh": 0.0,
@@ -17,11 +17,12 @@
   },
   "dc_paused_min": 0.0,
   "dc_backup_min": 0.0,
-  "curtailed_kwh": 0.0,
-  "ramped_mw": 22.00915081696376,
-  "dumped_mwh": 0.000171974146911601,
-  "nuclear_min": 24.705824239204397,
-  "nuclear_max": 26.21443057992589,
+  "curtailed_kwh": 1506.277500469058,
+  "ramped_mw": 0.0,
+  "dumped_mwh": 0.0007383779967959971,
+  "nuclear_min": 27.062495191784585,
+  "nuclear_max": 28.2,
+  "modules": 2,
   "breaks": {
    "frequency_s": 0.0,
    "flywheel_s": 0,
@@ -29,10 +30,11 @@
    "blackout": false
   },
   "break_total": 0.0,
-  "decisions": 4
+  "decisions": 5
  },
  "decisions": [
   "10:00:01 isolated school: +2.0 MW jump, 15.4x normal",
-  "10:30:01 restored school after 30 min (0.14 MW, room 9.1 MW)"
+  "10:30:01 restored school after 30 min (0.14 MW, room 18.5 MW)",
+  "11:30:44 curtailing rooftop solar: 3.0 MW (battery charging, reactor at its 28.2 MW floor)"
  ]
 }

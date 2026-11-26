@@ -2,8 +2,10 @@
 
 LOOP A: THE PLANNER (once a day, at 00:00 Houston)
     The 24-hour forecast (Algorithm 1) becomes a plan:
-      - a nuclear schedule inside the reactor's limits (50-100 % of rated);
-      - a battery plan: wait half full, charge to 80 % before the evening peak;
+      - how many reactor modules run today (one if the peak fits in one module:
+        starting or stopping a module takes hours, so only the planner decides);
+      - a nuclear schedule inside the running modules' limits (50-100 % of rated);
+      - a battery plan: rest at 50-60 %, charge to 80 % before the evening peak;
       - each area's NORMAL level for every hour (to recognise a fault).
 
 LOOP B: THE DISPATCHER (every second)
@@ -12,6 +14,8 @@ LOOP B: THE DISPATCHER (every second)
     SAFETY LIMITS   what each machine may still do without breaking a limit:
                     frequency inside its safe band, flywheel speeds inside their
                     band, battery 10-90 % and within its rating. No command breaks these.
+                    The battery's own rules sit inside them: 30-80 % normally,
+                    10-90 % only in an EMERGENCY.
     LOCATE/ISOLATE  an area whose meter jumped abnormally is cut off FIRST.
                     WHY first: covering a fault with more power only feeds it.
     SURPLUS         flywheels absorb -> battery charges -> reactor ramps down
@@ -22,6 +26,13 @@ LOOP B: THE DISPATCHER (every second)
                     rotating -> LAST RESORT: only the never-shed buildings stay on
     RESTORE         when calm and there is room: reconnect one area at a time,
                     the most important first
+    ENERGY CHAIN    after an event the battery refills the flywheels to 70 % (only
+                    above its 30 % floor), and the grid refills the battery. Never
+                    flywheel -> battery.
+    PROTECTION      a scheme stays armed: if the whole plant trips, the data center
+                    goes to its own generators in the same instant. If ONE module's
+                    output is more than storage and the other module can cover at
+                    once, the same scheme is armed for a single module trip.
 
 Every decision goes to the decision log with its time, reason and numbers:
     "14:03:22 isolated house tile 7: +4.8 MW jump, 9.6x normal"
@@ -40,7 +51,11 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from smart_grid.core.grid_interface import DC_BACKUP, DC_NORMAL, DC_PAUSED, Command, GridStatus, MeterReading
+from smart_grid.core.grid_interface import (ALERT, DC_BACKUP, DC_NORMAL, DC_PAUSED, EMERGENCY, NORMAL, Command,
+                                            GridStatus, MeterReading)
+
+# A reactor module's states, as GridStatus reports them (smart_grid.core.grid_interface.ModuleStatus).
+RUNNING, LOADING, UNLOADING, TRIPPED = "running", "loading", "unloading", "tripped"
 
 
 def area_label(area: str) -> str:
@@ -72,10 +87,12 @@ class DayPlan:
     """One day's plan: 24 hourly values, read in between by straight lines.
 
     need_mw     the forecast: what the reactor and storage must supply
-    nuclear_mw  the reactor schedule, inside [minimum, rated]
+    nuclear_mw  the reactor schedule, inside the running modules' [minimum, rated]
     battery_mw  the battery plan (+ discharge, - charge)
-    soc_target  the battery's planned state of charge during each hour
+    soc_target  the bottom of the battery's planned band during each hour
+    soc_high    the top of that band (the planner brings it back inside the band)
     normal_kw   area -> its normal level for each LOCAL hour 0..23 (kW)
+    modules     how many reactor modules run today
     """
     issue_utc: pd.Timestamp
     need_mw: np.ndarray
@@ -84,14 +101,18 @@ class DayPlan:
     soc_target: np.ndarray
     normal_kw: dict
     summary: str = ""
+    soc_high: np.ndarray | None = None
+    modules: int = 1
 
-    def at(self, t_utc) -> tuple[float, float, float, float]:
-        """(need, nuclear, battery, soc target) at moment t. Each hour's value sits
-        in the middle of its hour; between middles, a straight line."""
+    def at(self, t_utc) -> tuple[float, float, float, float, float]:
+        """(need, nuclear, battery, band bottom, band top) at moment t. Each hour's value
+        sits in the middle of its hour; between middles, a straight line."""
         hours = (pd.Timestamp(t_utc) - self.issue_utc) / pd.Timedelta(hours=1) - 0.5
         x = np.arange(len(self.need_mw))
+        high = self.soc_target if self.soc_high is None else self.soc_high
         return (float(np.interp(hours, x, self.need_mw)), float(np.interp(hours, x, self.nuclear_mw)),
-                float(np.interp(hours, x, self.battery_mw)), float(np.interp(hours, x, self.soc_target)))
+                float(np.interp(hours, x, self.battery_mw)), float(np.interp(hours, x, self.soc_target)),
+                float(np.interp(hours, x, high)))
 
 
 @dataclass
@@ -110,10 +131,11 @@ class Measured:
     curtailed: float            # rooftop solar switched off now
     solar_fed: float            # rooftop solar feeding the grid now
     nuclear: float
-    tripped: bool
+    tripped: bool               # the whole plant is out
     battery: float
     soc: float
     banks: tuple                # FlywheelStatus for every bank
+    modules: tuple = ()         # ModuleStatus for every reactor module
 
 
 @dataclass
@@ -123,7 +145,8 @@ class Rooms:
     battery_in: float           # MW it may charge
     bank_out: dict              # bank -> MW it may release
     bank_in: dict               # bank -> MW it may absorb
-    nuclear_max: float          # 0 once tripped
+    nuclear_max: float          # what the running modules can make (0 once the plant is out)
+    battery_floor: float        # the state of charge it may go down to now (30 %, or 10 % in an emergency)
 
 
 class GridBrain:
@@ -145,14 +168,22 @@ class GridBrain:
         self.c = c
         # Its own equipment, from the datasheets (the brain's knowledge, not the machines).
         nuc, bat, fly, grid = datasheets["nuclear_plant"], datasheets["battery"], datasheets["flywheels"], datasheets["grid"]
-        self.rated = float(nuc["rated_mw"])
-        self.nuc_min = self.rated * float(nuc["min_fraction"])
-        self.nuc_lowest = max(self.nuc_min - self.rated * float(nuc["bypass_fraction"]), 0.0)
-        self.nuc_step = self.rated * float(nuc["step_fraction"])
-        self.nuc_ramp_s = self.rated * float(nuc["ramp_fraction_per_min"]) / 60.0
+        # ONE module's limits (the plant is n_modules of them).
+        self.n_modules = int(nuc["modules"])
+        self.mod_rated = float(nuc["module_rated_mw"])
+        self.mod_min = self.mod_rated * float(nuc["min_fraction"])
+        self.mod_lowest = max(self.mod_min - self.mod_rated * float(nuc["bypass_fraction"]), 0.0)
+        self.mod_step = self.mod_rated * float(nuc["step_fraction"])
+        self.mod_ramp_s = self.mod_rated * float(nuc["ramp_fraction_per_min"]) / 60.0
+        # The RUNNING plant's limits (updated every second from GridStatus.modules).
+        self._set_plant(running=self.n_modules)
         self.bat_power = float(bat["power_mw"])
         self.bat_capacity = float(bat["energy_mwh"])
-        self.soc_min, self.soc_max = (float(x) for x in bat["soc_limits"])
+        self.soc_min, self.soc_max = (float(x) for x in bat["soc_limits"])      # the datasheet's HARD limits
+        b = c["battery"]
+        self.rest_band = tuple(float(x) for x in b["rest_band"])
+        self.soc_floor, self.soc_floor_emergency = float(b["normal_floor"]), max(float(b["emergency_floor"]), self.soc_min)
+        self.soc_ceiling = min(float(b["normal_ceiling"]), self.soc_max)
         self.speed_low, self.speed_high = (float(x) for x in fly["speed_band"])
         self.speed_normal = float(fly["normal_speed"])
         self.speed_warn, self.speed_warn_low = float(fly["warning_speed"]), float(fly["low_warning_speed"])
@@ -167,6 +198,8 @@ class GridBrain:
         self.never_shed = self.protected | {self.school}
         self.dc, self.mall = p["data_center"], p["mall"]
         self.arm = tuple(p["arm_on_reactor_trip"])
+        self.arm_module = tuple(p.get("arm_on_module_trip", ()))
+        self.alarm_band = tuple(float(x) for x in c["safety"]["frequency_alarm_hz"])
 
         self.forecast_fn = forecast_fn or self._forecast_from_data
         self.normal_fn = normal_fn or self._normals_from_data
@@ -181,6 +214,7 @@ class GridBrain:
         self.rotation = 0                      # where the next house tile to shed is in the rotation
         self.last_switch = None                # when the brain last opened or closed anything
         self.last_shed = None
+        self.last_isolate = None               # when the brain last isolated a fault
         self.alarm_since = None                # when the frequency left the alarm band (low side)
         self.calm_since = None                 # since when the frequency sits in its normal band
         self.last_t = None
@@ -191,6 +225,11 @@ class GridBrain:
         self.steam_episode = None              # an ongoing steam-bypass episode (for the log)
         self.last_resort = False
         self.tripped_seen = False
+        self.tripped_modules = set()           # modules the brain has seen trip
+        self.emergency_until = None            # the brain stays in EMERGENCY until this moment
+        self.emergency = False
+        self.deficit_seen = False              # last second, the reactor couldn't cover the load
+        self.refill_mw = 0.0                   # what the battery is giving the flywheels this second
         self.log: list[str] = []
         self.records: list[dict] = []
 
@@ -211,38 +250,53 @@ class GridBrain:
     # ═══════════════════════════════════════════════════════════════════
 
     def plan_day(self, issue_utc, forecast_kw=None) -> DayPlan:
-        """Turn the day's 24-hour forecast into a reactor schedule and a battery plan.
+        """Turn the day's 24-hour forecast into a module count, a reactor schedule and a battery plan.
 
         1. The forecast: nuclear_needed for 00:00-23:00 (Algorithm 1).
-        2. The battery plan: wait at soc_normal (half full); over the
-           charge_hours before the forecast peak, charge up to soc_before_peak
-           (80 %); after the peak, come back down. Its planned power is the
-           change of stored energy per hour.
-        3. The reactor schedule: need - battery plan, held inside [50 %, 100 %]
-           of rated. Hours where the forecast is below the reactor's floor will
-           be a SURPLUS: the battery charges, then rooftop solar is curtailed.
-        4. Each area's normal level for every hour (for LOCATE).
+        2. The modules: as few as carry the forecast peak + one_module_margin.
+           WHY as few as possible: each running module adds its 50 % floor, and a
+           high floor at midday means rooftop solar switched off.
+        3. The battery plan, as a BAND of state of charge: rest at 50-60 %; over
+           the charge_hours before the forecast peak, rise to 80 %; after the
+           peak, come back down. In the keep_high_hours before the peak the band's
+           top is 80 %, so surplus solar soaked up then is kept for the peak.
+           Its planned power is the change of the band's bottom per hour.
+        4. The reactor schedule: need - battery plan, held inside the running
+           modules' [50 %, 100 %]. Hours below the floor will be a SURPLUS: the
+           battery charges (up to 80 %), then rooftop solar is curtailed.
+        5. Each area's normal level for every hour (for LOCATE).
         """
         issue = pd.Timestamp(issue_utc)
         need = np.asarray(self.forecast_fn(issue) if forecast_kw is None else forecast_kw, dtype=float) / 1000.0
-        pc = self.c["planner"]
-        soc = np.full(len(need), float(pc["soc_normal"]))
+        b, pc = self.c["battery"], self.c["planner"]
+        margin = 1.0 + float(pc.get("one_module_margin", 0.0))
+        modules = next((n for n in range(1, self.n_modules + 1) if need.max() * margin <= n * self.mod_rated),
+                       self.n_modules)
+        rest_low, rest_high = self.rest_band
+        top = float(b["before_peak"])
+        low, high = np.full(len(need), rest_low), np.full(len(need), rest_high)
         peak = int(np.argmax(need))
-        ramp = max(int(pc["charge_hours"]), 1)
+        ramp = max(int(b["charge_hours"]), 1)
+        keep = int(b.get("keep_high_hours", 0))
         for h in range(len(need)):
             if peak - ramp <= h <= peak:                 # charging toward the peak, holding at the peak
-                soc[h] = pc["soc_normal"] + (pc["soc_before_peak"] - pc["soc_normal"]) * min(1.0, (h - peak + ramp) / ramp)
+                low[h] = rest_low + (top - rest_low) * min(1.0, (h - peak + ramp) / ramp)
             elif peak < h <= peak + ramp:                # coming back down after it
-                soc[h] = pc["soc_before_peak"] - (pc["soc_before_peak"] - pc["soc_normal"]) * (h - peak) / ramp
-        previous = np.concatenate([[soc[0]], soc[:-1]])
-        battery = (previous - soc) * self.bat_capacity             # MW: + discharge when the target falls
-        nuclear = np.clip(need - battery, self.nuc_min, self.rated)
-        below = int((need - battery < self.nuc_min).sum())
+                low[h] = top - (top - rest_low) * (h - peak) / ramp
+            high[h] = max(high[h], low[h])
+            if peak - keep <= h <= peak:
+                high[h] = max(high[h], top)
+        previous = np.concatenate([[low[0]], low[:-1]])
+        battery = (previous - low) * self.bat_capacity             # MW: + discharge when the band falls
+        floor, rated = modules * self.mod_min, modules * self.mod_rated
+        nuclear = np.clip(need - battery, floor, rated)
+        below = int((need - battery < floor).sum())
         local_peak = (issue + pd.Timedelta(hours=peak)).tz_convert(self.zone)
         summary = (f"plan: need {need.min():.1f}-{need.max():.1f} MW (peak {need.max():.1f} at {local_peak:%H:%M}), "
-                   f"reactor {nuclear.min():.1f}-{nuclear.max():.1f} MW, battery to {soc.max():.0%} by "
-                   f"{local_peak:%H:%M}, {below} h below the reactor's {self.nuc_min:.1f} MW floor")
-        self.plan = DayPlan(issue, need, nuclear, battery, soc, self.normal_fn(issue), summary)
+                   f"{modules} of {self.n_modules} reactor modules ({rated:.1f} MW, floor {floor:.1f} MW), "
+                   f"reactor {nuclear.min():.1f}-{nuclear.max():.1f} MW, battery to {low.max():.0%} by "
+                   f"{local_peak:%H:%M}, {below} h below the floor")
+        self.plan = DayPlan(issue, need, nuclear, battery, low, self.normal_fn(issue), summary, high, modules)
         self.note(issue, "plan", summary, mw=float(need.max()))
         return self.plan
 
@@ -278,7 +332,7 @@ class GridBrain:
         dt = 1.0 if self.last_t is None else max((t - self.last_t).total_seconds(), 1e-6)
         self.last_t = t
         self._plan_if_new_day(t)
-        out = {"open": [], "close": [], "dc": None, "arm": None}
+        out = {"open": [], "close": [], "dc": None, "arm": None, "arm_module": None}
 
         # ═══════════════════════════════════════════════════════════════
         # STEP 0 — MEASURE
@@ -286,15 +340,24 @@ class GridBrain:
         m = Measured(hz=status.frequency_hz, net_load=sum(meters.area_kw.values()) / 1000.0,
                      curtailed=status.curtailed_kw / 1000.0, solar_fed=meters.rooftop_solar_kw / 1000.0,
                      nuclear=status.nuclear_mw, tripped=status.nuclear_tripped, battery=status.battery_mw,
-                     soc=status.battery_soc, banks=status.flywheels)
+                     soc=status.battery_soc, banks=status.flywheels, modules=status.modules)
+        self._plant_from_status(m)
         if status.blackout:
             if not self.records or self.records[-1]["action"] != "blackout":
                 self.note(t, "blackout", "BLACKOUT: the grid has collapsed; nothing left to dispatch")
             return Command()
         if set(status.armed_on_reactor_trip) != set(self.arm):
             out["arm"] = self.arm
-            self.note(t, "arm", "armed: if the reactor trips, protection sends the data center to its "
+            self.note(t, "arm", "armed: if the whole plant trips, protection sends the data center to its "
                                 "own generators in the same instant")
+        for mod in m.modules:
+            if mod.state == TRIPPED and mod.name not in self.tripped_modules:
+                self.tripped_modules.add(mod.name)
+                if not m.tripped:
+                    how = ("the armed scheme sent the data center to its own generators"
+                           if status.data_center_mode == DC_BACKUP else "the data center stays on the grid")
+                    self.note(t, "trip", f"REACTOR {mod.name.replace('_', ' ').upper()} TRIPPED: {how}; the other "
+                                         f"module ({self.rated:.1f} MW now) and storage hold the grid")
         if m.tripped and not self.tripped_seen:
             self.tripped_seen = True
             how = ("the armed scheme sent the data center to its own generators" if status.data_center_mode == DC_BACKUP
@@ -304,8 +367,10 @@ class GridBrain:
         # ═══════════════════════════════════════════════════════════════
         # STEP 1 — SAFETY LIMITS: what each machine may still do
         # ═══════════════════════════════════════════════════════════════
-        rooms = self._rooms(m)
         self._update_timers(t, m, dt)
+        self._update_emergency(t, m, status)
+        rooms = self._rooms(m)
+        out["arm_module"] = self._module_scheme(t, m, rooms, status)
 
         # ═══════════════════════════════════════════════════════════════
         # STEP 2 — EXTREME EVENT 1-2: LOCATE an abnormal jump, ISOLATE it
@@ -333,6 +398,61 @@ class GridBrain:
         # ═══════════════════════════════════════════════════════════════
         return self._command(m, rooms, bal, out, status)
 
+    # ------------------------------------------------------------------ STEP 0-1: the plant now
+
+    def _set_plant(self, running: int, fixed_mw: float = 0.0):
+        """The running plant's limits from how many modules RUN (each at [floor, rated])
+        plus the output of modules that are loading or unloading (fixed_mw: they follow
+        their own ramp, the brain can't move them)."""
+        self.running_modules = running
+        self.rated = running * self.mod_rated + fixed_mw
+        self.nuc_min = running * self.mod_min + fixed_mw
+        self.nuc_lowest = running * self.mod_lowest + fixed_mw
+        self.nuc_step = running * self.mod_step
+        self.nuc_ramp_s = running * self.mod_ramp_s
+
+    def _plant_from_status(self, m: Measured):
+        """Which modules run this second (a utility always knows its own plant)."""
+        if not m.modules:
+            return                                   # an old-style status without modules: keep the datasheet's
+        running = sum(mod.state == RUNNING for mod in m.modules)
+        fixed = sum(mod.output_mw for mod in m.modules if mod.state in (LOADING, UNLOADING))
+        self._set_plant(running, fixed)
+
+    def _update_emergency(self, t, m: Measured, status: GridStatus):
+        """EMERGENCY: a module tripped, the frequency outside its alarm band, the
+        reactor unable to cover the load, or the brain cutting load. It lasts until
+        calm_seconds after the last trigger. WHY it matters: only in an emergency may
+        the battery use its last reserve (30 % -> 10 %) or fill up to 90 %."""
+        cutting = any(cut.why in ("shed", "last resort") for cut in self.cut.values()) or self.dc_cut is not None
+        trigger = (any(mod.state == TRIPPED for mod in m.modules) or m.tripped
+                   or not self.alarm_band[0] <= m.hz <= self.alarm_band[1] or self.deficit_seen or cutting
+                   or self._seconds_since(t, self.last_isolate) < float(self.c["restore"]["calm_seconds"]))
+        if trigger:
+            self.emergency_until = pd.Timestamp(t) + pd.Timedelta(seconds=float(self.c["restore"]["calm_seconds"]))
+        self.emergency = self.emergency_until is not None and pd.Timestamp(t) <= self.emergency_until
+
+    def _module_scheme(self, t, m: Measured, rooms: Rooms, status: GridStatus):
+        """Arm 'data center to its own generators if ONE module trips' only while the
+        biggest running module makes more than storage + the other modules' quick step
+        can cover at once. Returns the new armed set, or None to keep it."""
+        running = [mod for mod in m.modules if mod.state == RUNNING]
+        want = ()
+        if len(running) >= 2:
+            biggest = max(mod.output_mw for mod in running)
+            cover = sum(rooms.bank_out.values()) + rooms.battery_out + (len(running) - 1) * self.mod_step
+            if biggest > cover:
+                want = self.arm_module
+        if set(status.armed_on_module_trip) == set(want):
+            return None
+        if want:
+            self.note(t, "arm", f"armed: if one reactor module trips, the data center goes to its own generators "
+                                f"(a module makes {max(mod.output_mw for mod in running):.1f} MW, storage and the "
+                                f"other module cover only {cover:.1f} MW at once)")
+        elif status.armed_on_module_trip:
+            self.note(t, "arm", "disarmed the module-trip scheme: storage can cover one module's loss")
+        return want
+
     # ------------------------------------------------------------------ STEP 1
 
     def _rooms(self, m: Measured) -> Rooms:
@@ -356,9 +476,13 @@ class GridBrain:
                 self.topped.discard(b.name)
             bank_out[b.name] = 0.0 if b.name in self.resting else b.rated_mw
             bank_in[b.name] = 0.0 if b.name in self.topped else b.rated_mw
-        return Rooms(battery_out=self.bat_power if m.soc > self.soc_min + tiny else 0.0,
-                     battery_in=self.bat_power if m.soc < self.soc_max - tiny else 0.0,
-                     bank_out=bank_out, bank_in=bank_in, nuclear_max=0.0 if m.tripped else self.rated)
+        # THE BATTERY'S RULES: 30-80 % normally; only in an EMERGENCY 10-90 %.
+        floor = self.soc_floor_emergency if self.emergency else self.soc_floor
+        ceiling = self.soc_max if self.emergency else self.soc_ceiling
+        return Rooms(battery_out=self.bat_power if m.soc > floor + tiny else 0.0,
+                     battery_in=self.bat_power if m.soc < ceiling - tiny else 0.0,
+                     bank_out=bank_out, bank_in=bank_in, nuclear_max=0.0 if m.tripped else self.rated,
+                     battery_floor=floor)
 
     def _update_timers(self, t, m: Measured, dt: float):
         """Since when the frequency has been calm (normal band), or in alarm (low side)."""
@@ -404,7 +528,7 @@ class GridBrain:
         for area, jump, ratio in sorted(found, key=lambda x: -x[1]):
             self.cut[area] = Cut(pd.Timestamp(t), "isolated", meters.area_kw[area] - jump)
             self.history.pop(area, None)
-            self.last_switch = t
+            self.last_switch = self.last_isolate = t
             extra = " (it runs on its backup generators in 10 s)" if area in self.protected else ""
             self.note(t, "isolate", f"isolated {area_label(area)}: {jump / 1000:+.1f} MW jump, {ratio:.1f}x normal{extra}",
                       area=area, mw=jump / 1000)
@@ -416,19 +540,20 @@ class GridBrain:
     def _balance(self, t, m: Measured, rooms: Rooms, dt: float) -> dict:
         """The SURPLUS and SHORTAGE ladders as one calculation.
 
-        need      = what the town draws (with every rooftop on) + the flywheels'
-                    recharge + a small frequency push. The reactor and the battery
-                    must supply it together.
+        need      = what the town draws (with every rooftop on) + a small frequency
+                    push. The reactor and the battery must supply it together.
         reactor   follows the PLAN plus the forecast's miss smoothed over ~2 min
                   (feedforward + feedback), plus anything the battery can't take.
-        battery   covers what the reactor isn't making RIGHT NOW (it is fast).
+        battery   covers what the reactor isn't making RIGHT NOW (it is fast), and
+                  pays for refilling the flywheels (THE ENERGY CHAIN).
         flywheels cover whatever is left this very second (they are fastest).
-        Below the reactor's floor (a SURPLUS): battery charges -> curtail rooftop
-        solar -> only if no solar is left, steam bypass.
-        Above the reactor's ceiling (or after a trip): a DEFICIT for STEP 4.
+        Below the reactor's floor (a SURPLUS): battery charges (up to 80 %) ->
+        curtail rooftop solar -> only if no solar is left, steam bypass.
+        Above what the running modules can ever give (or after a trip): a DEFICIT
+        for STEP 4 (or a gap the battery can't carry for hold_minutes).
         """
         d = self.c["dispatcher"]
-        need_plan, _, battery_plan, soc_target = self.plan.at(t)
+        need_plan, _, battery_plan, soc_low, soc_high = self.plan.at(t)
         calm = self._held_for(t, self.calm_since) >= float(self.c["restore"]["calm_seconds"]) and not self.cut_recent(t)
 
         # The flywheels' slow way home to their normal speed (only when calm).
@@ -440,42 +565,73 @@ class GridBrain:
             # WHY not after a trip: only the reactor or the battery may refill a flywheel;
             # one flywheel refilling another just turns stored energy into losses.
             restore[b.name] = clamp(push, -limit, limit) if calm and not m.tripped else 0.0
+        # THE ENERGY CHAIN, part 1: the battery refills the flywheels only while it is
+        # above its normal floor (30 %). Below it, the flywheels wait.
+        if m.soc <= self.soc_floor + 1e-3:
+            restore = {name: min(mw, 0.0) for name, mw in restore.items()}
 
-        # The battery's slow way to its planned state of charge (only when calm).
+        # The battery's slow way back into its planned band (only when calm).
         if calm:
-            soc_push = (soc_target - m.soc) * self.bat_capacity * 3600.0 / float(d["soc_restore_time_s"])
+            target = clamp(m.soc, soc_low, soc_high)
+            soc_push = (target - m.soc) * self.bat_capacity * 3600.0 / float(d["soc_restore_time_s"])
             battery_plan -= clamp(soc_push, -0.5 * self.bat_power, 0.5 * self.bat_power)
 
-        need_base = (m.net_load - m.curtailed) + sum(restore.values())              # every rooftop on
-        need = need_base + float(d["frequency_bias_mw_per_hz"]) * (self.f0 - m.hz)   # + a small push home
+        load = m.net_load - m.curtailed                                              # every rooftop on
+        bias = float(d["frequency_bias_mw_per_hz"]) * (self.f0 - m.hz)              # a small push home
 
-        # The reactor: the plan + the forecast's miss, smoothed (feedforward + feedback),
-        # but never further from the actual need than the battery can cover. WHY that
-        # band and not "plus whatever the battery missed": the bypass moves the reactor's
-        # output within seconds, and chasing its own output made the loop oscillate.
+        def reactor_and_battery(release: float):
+            """The reactor and the battery's power when the flywheels give back `release` MW."""
+            need = load + release + bias
+            # The reactor: the plan + the forecast's miss, smoothed (feedforward + feedback),
+            # but never further from the actual need than the battery can cover. WHY that
+            # band and not "plus whatever the battery missed": the bypass moves the reactor's
+            # output within seconds, and chasing its own output made the loop oscillate.
+            reactor = clamp(need_plan - battery_plan + self.error_ema, need - rooms.battery_out, need + rooms.battery_in)
+            want = need - m.nuclear                                                  # what the reactor isn't making
+            if abs(want - battery_plan) < float(d["battery_deadband_mw"]):
+                want = battery_plan
+            return need, reactor, want
+
+        # THE ENERGY CHAIN, part 2: NEVER flywheel -> battery. A bank above its 70 % gives
+        # its extra back only while the battery is not charging.
+        release = sum(min(mw, 0.0) for mw in restore.values())
+        need, reactor, want = reactor_and_battery(release)
+        if release < 0 and want < -float(d["battery_deadband_mw"]):
+            restore = {name: max(mw, 0.0) for name, mw in restore.items()}
+            release = 0.0
+            need, reactor, want = reactor_and_battery(release)
         alpha = 1.0 - math.exp(-dt / float(d["error_time_constant_s"]))
         self.error_ema += ((need - need_plan) - self.error_ema) * alpha
-        reactor = clamp(need_plan - battery_plan + self.error_ema, need - rooms.battery_out, need + rooms.battery_in)
 
-        # The battery: what the reactor isn't making right now.
-        want = need - m.nuclear
-        if abs(want - battery_plan) < float(d["battery_deadband_mw"]):
-            want = battery_plan
-        battery = clamp(want, -rooms.battery_in, rooms.battery_out)
+        # THE ENERGY CHAIN, part 3: the battery pays for the flywheels' refill, within its rating.
+        refill = sum(max(mw, 0.0) for mw in restore.values())
+        spare = max(rooms.battery_out - max(want, 0.0), 0.0)
+        if refill > spare:
+            scale = spare / refill
+            restore = {name: (mw * scale if mw > 0 else mw) for name, mw in restore.items()}
+            refill = spare
+        self.refill_mw = refill
+        battery = clamp(want + refill, -rooms.battery_in, rooms.battery_out)
 
         # SURPLUS beyond the reactor's floor. With the reactor AT its floor, the battery
-        # soaks up what it can; what is still extra is curtailed rooftop solar; only if
-        # no solar is left does the reactor dump steam (bypass) below its floor.
+        # soaks up what it can (up to 80 %); what is still extra is curtailed rooftop solar;
+        # only if no solar is left does the reactor dump steam (bypass) below its floor.
         curtail = 0.0
         if not m.tripped and reactor < self.nuc_min:
-            battery_at_floor = clamp(need - self.nuc_min, -rooms.battery_in, rooms.battery_out)
-            extra = max(self.nuc_min + battery_at_floor - need, 0.0)
+            battery_at_floor = clamp(need - self.nuc_min + refill, -rooms.battery_in, rooms.battery_out)
+            extra = max(self.nuc_min + battery_at_floor - refill - need, 0.0)
             curtail = min(extra, m.solar_fed + m.curtailed)
             reactor = self.nuc_min - (extra - curtail)
-        # A DEFICIT: the town's own load is more than the reactor and the battery could
-        # EVER give together (the reactor's rating, or nothing at all once it has tripped).
-        # WHY not need_base: the flywheels' recharge can wait; it must never shed people.
-        deficit = max(0.0, (m.net_load - m.curtailed) - rooms.nuclear_max - rooms.battery_out)
+        # A DEFICIT: the town's own load is more than the running modules and the battery
+        # could EVER give together. WHY not need: the flywheels' recharge can wait; it must
+        # never shed people. And a gap only the battery covers is partly a deficit too: the
+        # battery may carry only as much as it could keep up for hold_minutes more; the
+        # rest is cut now (the data center first), not when the battery is empty.
+        gap_for_good = load - rooms.nuclear_max
+        stored = max(m.soc - rooms.battery_floor, 0.0) * self.bat_capacity
+        carry = min(rooms.battery_out, stored * 60.0 / float(self.c["battery"]["hold_minutes"]))   # MW for that long
+        deficit = max(0.0, gap_for_good - carry)
+        self.deficit_seen = deficit > 0.05
         reactor = clamp(reactor, self.nuc_lowest, self.rated)
 
         # FLYWHEELS: whatever the reactor and the battery aren't covering this second.
@@ -492,7 +648,7 @@ class GridBrain:
             left -= share
             setpoints[b.name] = clamp(share - restore[b.name], -rooms.bank_in[b.name], rooms.bank_out[b.name])
         return {"reactor": reactor, "battery": battery, "curtail": curtail, "deficit": deficit, "gap": gap,
-                "flywheels": setpoints, "need": need, "calm": calm}
+                "flywheels": setpoints, "need": need, "calm": calm, "refill": refill}
 
     def cut_recent(self, t) -> bool:
         return self._seconds_since(t, self.last_switch) < float(self.c["restore"]["calm_seconds"])
@@ -521,7 +677,10 @@ class GridBrain:
         needed += float(s["margin_mw"])
         why = ("the reactor is tripped" if m.tripped else
                "the frequency is in alarm" if in_alarm else
-               "the fast storage is running out" if running_out else "more than the reactor can ever give")
+               "the fast storage is running out" if running_out else
+               "the battery can't carry the whole gap for long" if bal["deficit"] > 0
+               and (m.net_load - m.curtailed) - rooms.nuclear_max - bal["deficit"] > 0.05 else
+               "more than the running modules can ever give")
         self.last_shed = t
         flows = meters.area_kw
 
@@ -634,11 +793,14 @@ class GridBrain:
                  + sorted((a for a in self.cut if self.cut[a].why == "shed" and a.startswith("homes_")),
                           key=lambda a: self.cut[a].since)
                  + [a for a in self.cut if self.cut[a].why == "shed" and not a.startswith("homes_")])
+        # WHY "for good": the running modules must carry the town with the area back on;
+        # otherwise the battery drains and the same area is cut again (flapping).
+        for_good = rooms.nuclear_max - (m.net_load - m.curtailed)
         if order:
             # WHY strictly in order: "the most important first" means a less important
             # area never jumps the queue, even when it would fit and the first one doesn't yet.
             area = order[0]
-            if expected(area) <= room:
+            if expected(area) <= room and expected(area) / float(r["margin"]) <= for_good:
                 cut = self.cut.pop(area)
                 out["close"].append(area)
                 self.last_switch = t
@@ -655,12 +817,12 @@ class GridBrain:
         if self.dc_cut is not None and status.data_center_mode in (DC_BACKUP, DC_PAUSED):
             dc_mw = self.dc_cut[2] / 1000.0
             half = self.training_share * dc_mw
-            if status.data_center_mode == DC_BACKUP and half * float(r["margin"]) <= room:
+            if status.data_center_mode == DC_BACKUP and half * float(r["margin"]) <= room and half <= for_good:
                 out["dc"] = DC_PAUSED
                 self.last_switch = t
                 self.note(t, "restore", f"data center back on the grid with training paused (+{half:.1f} MW, "
                                         f"room {room:.1f} MW)", area=self.dc, mw=half)
-            elif status.data_center_mode == DC_PAUSED and half * float(r["margin"]) <= room:
+            elif status.data_center_mode == DC_PAUSED and half * float(r["margin"]) <= room and half <= for_good:
                 out["dc"] = DC_NORMAL
                 self.dc_cut = None
                 self.last_switch = t
@@ -706,10 +868,36 @@ class GridBrain:
         allowed = {a for a, cut in self.cut.items() if cut.why in ("isolated", "last resort")}
         opened = tuple(dict.fromkeys(a for a in out["open"] if a not in self.never_shed or a in allowed))
         self._log_balance(m, bal, reactor, status)
+        modules = self.plan.modules if status.modules_target != self.plan.modules else None
         return Command(nuclear_setpoint_mw=reactor, battery_mw=battery, flywheel_mw=flywheels,
                        curtail_kw=bal["curtail"] * 1000.0, open_breakers=opened,
                        close_breakers=tuple(dict.fromkeys(out["close"])), data_center=out["dc"],
-                       arm_on_reactor_trip=out["arm"])
+                       arm_on_reactor_trip=out["arm"], arm_on_module_trip=out["arm_module"],
+                       nuclear_modules=modules, brain_mode=self._mode(m, bal, status),
+                       battery_mode=self._battery_mode(m, bal, battery))
+
+    def _mode(self, m: Measured, bal: dict, status) -> str:
+        """NORMAL / ALERT / EMERGENCY for the operators' screens (config/brain.yaml safety:)."""
+        if self.emergency:
+            return EMERGENCY
+        isolated = any(cut.why == "isolated" for cut in self.cut.values())
+        if (not self.normal_band[0] <= m.hz <= self.normal_band[1] or bal["curtail"] > 0.05 or isolated
+                or self.resting):
+            return ALERT
+        return NORMAL
+
+    def _battery_mode(self, m: Measured, bal: dict, battery: float) -> str:
+        """What the battery is doing, in words."""
+        deadband = float(self.c["dispatcher"]["battery_deadband_mw"])
+        if self.emergency and (battery > deadband or m.soc < self.soc_floor):
+            return "emergency"
+        if bal["refill"] > deadband and battery > deadband:
+            return "refilling flywheels"
+        if battery > deadband:
+            return "discharging"
+        if battery < -deadband:
+            return "charging"
+        return "resting"
 
     def _log_balance(self, m: Measured, bal: dict, reactor: float, status):
         """Curtailment and steam bypass are logged as EPISODES: one line when one

@@ -79,6 +79,13 @@ def test_droop_is_zero_in_the_deadband_and_full_beyond_it():
 def test_the_fleet_has_one_lead_and_two_reserves():
     fleet = FlywheelFleet(SHEET)
     assert [b.role for b in fleet] == ["lead", "reserve", "reserve"]
-    assert fleet.lead.inertia_h_s > 0 and all(b.inertia_h_s == 0 for b in fleet if b.role == "reserve")
+    assert fleet.lead.inertia_mws > 0 and all(b.inertia_mws == 0 for b in fleet if b.role == "reserve")
     assert fleet.rated_mw == pytest.approx(sum(b["units"] for b in SHEET["banks"]) * SHEET["unit"]["power_kw"] / 1000)
     assert all(b.speed == SHEET["normal_speed"] for b in fleet)
+
+
+def test_the_physical_speed_is_a_fraction_of_16000_rpm():
+    bank = FlywheelFleet(SHEET).lead
+    assert bank.rpm == pytest.approx(SHEET["normal_speed"] * SHEET["unit"]["max_rpm"])     # 70 % = 11,200 rpm
+    assert bank.rad_s == pytest.approx(bank.rpm * 2 * 3.141592653589793 / 60)              # w = rpm x 2 pi / 60
+    assert bank.usable_mwh == pytest.approx(bank.energy_mwh - bank.energy_at(SHEET["speed_band"][0]))

@@ -1092,3 +1092,53 @@ The brain may only request; the equipment decides what is possible.
 - **A fault is modelled as an extra load,** not a short circuit (real protection clears a short in cycles).
 - **No network inside the town:** one bus, no line limits or voltage.
 - **The brain decides once a second;** everything faster is the machines' own control.
+
+## Stage 6A: two reactor modules, a 10 MW / 20 MWh battery and its rules, re-sized flywheels
+
+**Decision:** the brief for stage 6 changed the equipment. `scripts/size_grid.py` sized it, and the nine stress tests checked it (0 safety-limit breaks).
+
+| Equipment | OLD (stage 5) | NEW | Why |
+| --- | --- | --- | --- |
+| Nuclear | one 40.6 MW reactor (2024 peak × 1.15) | **two modules of 28.2 MW** (56.4 MW) | the plant must cover LIVE 2026 with zero solar: 48.9 MW × 1.15 = 56.3 MW, shared |
+| Battery | 3 MW / 3 MWh | **10 MW / 20 MWh** | the brief; 3.5 × the 2024 forecaster's 99th-percentile miss |
+| Flywheels | 24 MW (4 + 10 + 10) | **26 MW (4 + 11 + 11)**, 16,000 rpm rotors | they hold the first second of LIVE 2026's biggest sudden change (the data center falling to 10 %: −35.1 MW) until the 10 MW battery answers: 35.1 − 10 = 26 MW |
+
+**The modules:**
+- Each module has its own floor (50 % of ITS rating), 5 %/min ramp, 10 % quick step, steam bypass, over-speed governor, turbine inertia and trip.
+- **Only the daily planner decides how many run.** `# ASSUMPTION:` a start takes ~6 h; a synchronised module loads from 0 to its floor at its ramp (10 min), and a stopping one unloads the same way. WHY: a 14.1 MW floor switched on or off at once would be a sudden change as big as a fault.
+- **The rule:** one module when the day's forecast peak × 1.1 fits in one module (the 10 % covers the forecaster's worst-percentile miss). The dispatcher shares its setpoint equally between running modules.
+- **The swing equation's base** is the installed 56.4 MW. The motors' inertia (12.2 MW s) and the lead bank's synthetic inertia (81.2 MW s) are now in MW s, so they don't change with the plant's size.
+
+**The battery's rules** (`brain.yaml battery:`). WHY: lithium-ion ages fastest sitting at a high state of charge and when driven deep; it does not need to be cycled.
+- **Rest band 50–60 %:** when calm, the planner brings it back there.
+- **Normal floor 30 %**; only in an EMERGENCY (a module tripped, the frequency outside its alarm band, the brain cutting load or isolating a fault) down to the hard 10 %.
+- **Normal ceiling 80 %**; the hard 90 % only in an emergency. It charges to 80 % only in the 3 h before the forecast peak, and keeps midday surplus it soaked up in the 6 h before the peak (no pointless round trip back to 60 % first).
+- **Hold rule:** a gap the running modules can never cover is carried by the battery only as far as it could keep it up for 60 more minutes; the rest is cut at once (the data center first). WHY: the first version waited for the battery to run low and then shed every tile at once.
+
+**The energy chain:** the battery refills the flywheels to 70 % (only above its 30 % floor; below it the flywheels wait); the reactor or surplus solar refills the battery; never flywheel → battery (a bank above 70 % gives back only while the battery isn't charging).
+
+**The module-trip scheme:** every second the brain checks whether one running module makes more than the flywheels + battery + the other module's quick step can cover at once. Only then is "data center to its own generators if ONE module trips" armed. With today's sizes it never had to be (a module makes at most 28.2 MW; the cover is 38.8 MW).
+
+**OLD vs NEW scorecard** (`docs/brain_report.md`; same days, events and seeds):
+
+| Scenario | Lowest–highest Hz OLD → NEW | Not delivered OLD → NEW | Curtailed OLD → NEW | Steam dumped OLD → NEW | Breaks |
+| --- | --- | --- | --- | --- | --- |
+| a) summer day (2 modules) | 59.96–60.03 → 59.96–60.04 | 0 → 0 | 0 → 12.2 MWh | 0 → 0 | 0 |
+| b) winter freeze (2 modules) | 59.97–60.03 → 59.96–60.10 | 0 → 0 | 5.6 → 56.9 MWh | 0 → 16.8 MWh | 0 |
+| c) tile 7 fault | 59.77–60.22 → 59.77–60.20 | 243 → 243 kWh | 0 → 0 | 0 → 0 | 0 |
+| d) data center to 10 % | 59.92–60.44 → 59.80–60.41 | 0 → 0 | 6.8 → 7.1 MWh | 3.0 → 11.2 MWh | 0 |
+| e) cloud | 59.96–60.15 → 59.89–60.27 | 0 → 0 | 7.4 → 20.9 MWh | 0 → 4.5 MWh | 0 |
+| f) hospital fault | 59.81–60.17 → 59.83–60.13 | 1 → 1 kWh | 0 → 0 | 0 → 0 | 0 |
+| g) school fault | 59.86–60.10 → 59.88–60.11 | 76 → 76 kWh | 0 → 1.5 MWh | 0 → 0 | 0 |
+| h) whole plant trips | 59.73–60.23 → 59.71–60.08 | **16.3 → 8.9 MWh** | 0 → 0 | 0 → 0 | 0 |
+| h2) one module trips (new) | — → 59.62–60.05 | — → **0** (training paused 72 min) | — | — | 0 |
+
+**Findings:**
+- **Safety: unchanged, 0 breaks.** Faults cost exactly what they did; the bigger battery halved the loss of a whole-plant trip; one module tripping at the peak cuts nobody.
+- **Waste: much worse in 2024.** Two 28.2 MW modules have a 28.2 MW floor, above the 2024 town's need in 65 % of hours (size_grid: 18,514 MWh a year below the floor, against 976 MWh for the old 40.6 MW reactor). Only 82 days of 2024 fit one module, because the data center already draws ~22 MW. The freeze day missed one module by 0.2 MW (forecast peak 25.8 MW × 1.1 = 28.4 > 28.2). This is the price of sizing the plant for LIVE 2026.
+- **What would help (not done; a decision for Sandil):** run one module whenever ONE module + the battery can carry the peak (≤ 10 MWh above the module). `size_grid.py` estimates 161 one-module days and 10,231 MWh below the floor (−45 %). The cost: on those days a module trip is a whole-plant trip.
+- **Steam dumped now counts valves held below the reactor for hours** (a "negative loan"), not only the bypass: same physics, honest accounting. The OLD column didn't count it, so its numbers are a little low.
+
+**Flags:**
+- The brain's module rule uses the forecast, so a forecast just above the line flips a whole day to two modules.
+- A module's 6 h start is modelled, but no scenario starts one mid-run; the planner's change at midnight is ready by 06:00.
