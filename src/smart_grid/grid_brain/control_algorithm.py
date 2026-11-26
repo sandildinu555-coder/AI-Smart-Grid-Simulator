@@ -230,6 +230,7 @@ class GridBrain:
         self.emergency = False
         self.deficit_seen = False              # last second, the reactor couldn't cover the load
         self.refill_mw = 0.0                   # what the battery is giving the flywheels this second
+        self.measured_need_kw = None           # what the meters showed last second (the planner's fallback)
         self.log: list[str] = []
         self.records: list[dict] = []
 
@@ -267,7 +268,19 @@ class GridBrain:
         5. Each area's normal level for every hour (for LOCATE).
         """
         issue = pd.Timestamp(issue_utc)
-        need = np.asarray(self.forecast_fn(issue) if forecast_kw is None else forecast_kw, dtype=float) / 1000.0
+        note = ""
+        if forecast_kw is None:
+            try:
+                forecast_kw = self.forecast_fn(issue)
+            except (ValueError, KeyError, IndexError) as error:
+                # WHY a fallback: the forecaster needs a week of meters (168 h) before the
+                # day. On the very first days of the data there is none yet: plan flat at
+                # what the meters show now, and let the dispatcher's feedback do the rest.
+                if self.measured_need_kw is None:
+                    raise
+                forecast_kw = np.full(24, self.measured_need_kw)
+                note = f" [no forecast yet ({type(error).__name__}): flat at the measured need]"
+        need = np.asarray(forecast_kw, dtype=float) / 1000.0
         b, pc = self.c["battery"], self.c["planner"]
         margin = 1.0 + float(pc.get("one_module_margin", 0.0))
         modules = next((n for n in range(1, self.n_modules + 1) if need.max() * margin <= n * self.mod_rated),
@@ -295,8 +308,14 @@ class GridBrain:
         summary = (f"plan: need {need.min():.1f}-{need.max():.1f} MW (peak {need.max():.1f} at {local_peak:%H:%M}), "
                    f"{modules} of {self.n_modules} reactor modules ({rated:.1f} MW, floor {floor:.1f} MW), "
                    f"reactor {nuclear.min():.1f}-{nuclear.max():.1f} MW, battery to {low.max():.0%} by "
-                   f"{local_peak:%H:%M}, {below} h below the floor")
-        self.plan = DayPlan(issue, need, nuclear, battery, low, self.normal_fn(issue), summary, high, modules)
+                   f"{local_peak:%H:%M}, {below} h below the floor{note}")
+        try:
+            normals = self.normal_fn(issue)
+        except ValueError:
+            # WHY: on the first days of the data there are no area meters yet. Then "normal"
+            # is the anomaly rule's floor (normal_floor_kw): only a big jump counts as a fault.
+            normals = {}
+        self.plan = DayPlan(issue, need, nuclear, battery, low, normals, summary, high, modules)
         self.note(issue, "plan", summary, mw=float(need.max()))
         return self.plan
 
@@ -331,6 +350,7 @@ class GridBrain:
         t = pd.Timestamp(meters.time_utc)
         dt = 1.0 if self.last_t is None else max((t - self.last_t).total_seconds(), 1e-6)
         self.last_t = t
+        self.measured_need_kw = sum(meters.area_kw.values()) + status.curtailed_kw
         self._plan_if_new_day(t)
         out = {"open": [], "close": [], "dc": None, "arm": None, "arm_module": None}
 

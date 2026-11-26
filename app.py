@@ -2,8 +2,15 @@
 
 The Pygame window only draws. Everything it shows comes from the engine side
 (src/smart_grid): the Virtual City Engine (weather, every house tile's demand,
-rooftop solar and net load, the facilities, supply and dP), the sky, and the
-city layout in config/city.yaml.
+rooftop solar and net load, the facilities), the sky, the city layout in
+config/city.yaml, and the live grid (src/smart_grid/control_room/):
+
+    city engine (world) -> meters -> grid brain -> commands -> equipment (world)
+                        -> frequency and flows -> the screen
+
+The brain runs every simulated second, with 0.1 s physics steps, exactly like
+scripts/run_brain_scenarios.py. If a frame can't fit all those seconds (a high
+speed), the clock slows itself down and the screen says "brain-limited speed".
 
 Two modes (Control Panel tab; smart_grid/virtual_city_engine/modes.py):
   REPLAY  (the default) recorded Houston data, 1 Jan 2022 - 31 Dec 2024
@@ -14,7 +21,7 @@ SCENARIO is shown but "coming soon". Time is controlled only from the Control Pa
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import numpy as np
 import pygame
@@ -25,10 +32,15 @@ from smart_grid.core.city import HouseTile
 from smart_grid.core.conditions import LiveWeather
 from smart_grid.core.site import load_replay_start, load_site
 from smart_grid.core.sky import SkyModel
+from smart_grid.control_room.brain_feed import LiveFeed, replay_data
+from smart_grid.control_room.live_grid import LiveGrid
+from smart_grid.grid_brain.brain_data import load_brain_config
 from smart_grid.virtual_city_engine.engine import VirtualCityEngine
 from smart_grid.virtual_city_engine.modes import LIVE, ModeController
 from ui.city_view import CityView
 from ui.control_panel import ControlPanel
+from ui.graphs import GraphsView
+from ui.grid_panels import draw_battery_bar, draw_grid_panel, equipment_items, frequency_state, MODE_COLOUR
 from ui.lighting import Lighting
 from ui.sky_panel import SkyPanel, draw_compass
 from ui.weather_fx import CloudShadows, Precipitation
@@ -37,6 +49,7 @@ from ui.weather_fx import CloudShadows, Precipitation
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 800
 FPS = 60
+MAX_FRAME_SECONDS = 0.25     # one frame never moves the clock by more than this much real time
 NOMINAL_FREQUENCY_HZ = 60.0
 
 DRAG_THRESHOLD = 5           # pixels a press must move before it counts as a drag
@@ -103,10 +116,10 @@ def format_power(kw):
     return f"{kw:.0f} kW"
 
 
-# The right-hand column on the City tab: the zoom label, the inspector, the grid summary.
+# The right-hand column on the City tab: the zoom label, the inspector, the GRID panel.
 RIGHT_X = 975
-INSPECTOR_PANEL = pygame.Rect(RIGHT_X, 138, 275, 420)
-SUMMARY_PANEL = pygame.Rect(RIGHT_X, 566, 275, 154)
+INSPECTOR_PANEL = pygame.Rect(RIGHT_X, 138, 275, 348)
+SUMMARY_PANEL = pygame.Rect(RIGHT_X, 492, 275, 236)
 SHED_TIERS = {1: "1 (never cut)", 2: "2", 3: "3 (cut first)"}
 
 
@@ -142,8 +155,12 @@ def house_tile_items(building, state, engine, tile_sun):
     ]
 
 
-def building_items(building, state):
-    """The inspector's items for any other building (the same information as before, in full words)."""
+def building_items(building, state, grid=None):
+    """The inspector's items for any other building (the same information as before, in full words).
+    The utility's equipment (nuclear plant, flywheels, battery) shows the live grid's numbers."""
+    equipment = equipment_items(building.id, grid)
+    if equipment is not None:
+        return equipment
     items = [("Type", building.label)]
     if building.tier is not None:
         items.append(("Load-shedding tier", SHED_TIERS.get(building.tier, str(building.tier))))
@@ -159,14 +176,12 @@ def building_items(building, state):
                   ("Cooling", cooling),
                   ("Power usage effectiveness (PUE)", f"{dc['pue']:.3f}"),
                   ("Outdoor temperature", f"{state.weather['temp_c']:.1f} °C")]
-    elif building.id == "nuclear":
-        items.append(("Output", f"{format_power(state.nuclear_kw)} (placeholder)"))
     else:
         items.append(("Map tile", f"column {building.col}, row {building.row}"))
     return items
 
 
-def draw_inspector(screen, title_font, font, building, state, engine, tile_sun):
+def draw_inspector(screen, title_font, font, building, state, engine, tile_sun, grid=None):
     if building is None:
         panel = INSPECTOR_PANEL
         pygame.draw.rect(screen, HEADER_COLOUR, panel, border_radius=8)
@@ -175,32 +190,15 @@ def draw_inspector(screen, title_font, font, building, state, engine, tile_sun):
                           (panel.x + 12, panel.y + 46), panel.width - 24)
         return
     items = (house_tile_items(building, state, engine, tile_sun) if isinstance(building, HouseTile)
-             else building_items(building, state))
-    draw_items(screen, title_font, font, INSPECTOR_PANEL, building.name, items)
-
-
-def draw_grid_summary(screen, font, state, total_homes):
-    """Supply, demand and the mismatch dP this hour, from the Virtual City Engine."""
-    panel = SUMMARY_PANEL
-    pygame.draw.rect(screen, HEADER_COLOUR, panel, border_radius=8)
-
-    delta = state.delta_kw
-    lines = [
-        ("GRID (ENGINE)", SOLAR_COLOUR),
-        (f"Supply: {format_power(state.supply_kw)}", TEXT_COLOUR),
-        (f"Demand: {format_power(state.total_demand_kw)}", TEXT_COLOUR),
-        (f"  data center: {format_power(state.data_center_kw)}", MUTED_COLOUR),
-        (f"dP: {'+' if delta >= 0 else ''}{format_power(delta)}",
-         (120, 220, 140) if delta >= 0 else (240, 110, 110)),
-        (f"Rooftop solar: {format_power(state.rooftop_solar_kw)}", SOLAR_COLOUR),
-        (f"Homes: {total_homes:,}", MUTED_COLOUR),
-    ]
-    for i, (message, colour) in enumerate(lines):
-        draw_text(screen, font, message, (panel.x + 12, panel.y + 8 + i * 20), colour)
+             else building_items(building, state, grid))
+    bottom = draw_items(screen, title_font, font, INSPECTOR_PANEL, building.name, items)
+    if building.id == "battery" and grid is not None and grid.status is not None:
+        draw_battery_bar(screen, pygame.Rect(INSPECTOR_PANEL.x + 14, bottom + 4, INSPECTOR_PANEL.width - 28, 14),
+                         grid, font)
 
 
 def main(max_frames=None, screenshot=None, view="city", select=None, start=None, mode="replay",
-         generator="lstm"):
+         generator="lstm", warmup_hours=0.0):
     """Run the app.
 
     max_frames  stop after that many frames (start-up checks)
@@ -212,6 +210,8 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
                 (pressing REPLAY in the app still goes back to replay_start)
     mode        "replay" (the default: recorded data) or "live" (the laptop's clock)
     generator   LIVE's weather: "lstm" (the default) or "analog" (analog days, for comparisons)
+    warmup_hours developer option: before the window opens, run the grid this many simulated
+                hours from the start (as fast as it can), so the Graphs tab has a history
     """
     # Where and when: Dream City, Houston (config/city.yaml).
     site = load_site()
@@ -266,6 +266,38 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
     elif start is not None:
         # Developer option: this run's REPLAY opens at another recorded hour.
         simulation_clock.jump_to(datetime.fromisoformat(start))
+
+    # THE LIVE GRID: the brain and the equipment, second by second (src/smart_grid/control_room/).
+    # REPLAY: the brain reads data_for_brain/. LIVE: the world builds the same tables from the
+    # generated year (LiveFeed). The brain only ever gets those tables and the meters.
+    brain_config = load_brain_config()
+    show_busy("Loading the grid brain's meter log and forecaster...")
+    try:
+        replay_tables = replay_data(brain_config)
+    except FileNotFoundError as error:
+        print(error)
+        pygame.quit()
+        return 1
+    live_feed = None
+
+    def brain_data_for(t):
+        nonlocal live_feed
+        if modes.mode == LIVE:
+            if live_feed is None:
+                live_feed = LiveFeed(engine, brain_config, busy=show_busy)
+            return live_feed.update(t)
+        return replay_tables
+
+    grid = LiveGrid(engine, brain_data_for, brain_config=brain_config)
+    graphs_view = GraphsView(font, small_font)
+    if warmup_hours > 0:
+        show_busy(f"Running the grid for {warmup_hours:g} simulated hours...")
+        begin = simulation_clock.now_utc
+        grid.advance(begin)
+        # WHY an hour at a time: one jump of more than restart_after_jump_h would start the grid afresh.
+        for hour in range(1, int(np.ceil(warmup_hours)) + 1):
+            grid.advance(begin + timedelta(hours=min(hour, warmup_hours)))
+        simulation_clock.jump_to(grid.t.to_pydatetime())
 
     city_view = CityView(city, map_font)
     sky_panel = SkyPanel(font, map_font)
@@ -337,7 +369,9 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
 
     frames = 0
     while running:
-        real_seconds = frame_clock.tick(FPS) / 1000.0
+        # WHY at most 0.25 s: a frame that hung (a slow start, a busy message, the warmup) must not
+        # jump the clock by hours: the grid would have to start afresh and lose its history.
+        real_seconds = min(frame_clock.tick(FPS) / 1000.0, MAX_FRAME_SECONDS)
         frames += 1
         if max_frames is not None and frames > max_frames:
             break
@@ -443,6 +477,13 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
         # the sliders become engine overrides (all in ModeController.update).
         now_utc = modes.update(real_seconds)
 
+        # The grid catches up with the clock: every simulated second, brain + 0.1 s physics.
+        # If this frame's budget runs out first, the clock waits for the grid (brain-limited speed).
+        # WHY the frame's real length: a frame that took longer to draw gives the grid more time too.
+        if not grid.advance(now_utc, frame_seconds=max(real_seconds, 1.0 / FPS)):
+            simulation_clock.jump_to(grid.t.to_pydatetime())
+            now_utc = simulation_clock.now_utc
+
         # The weather right now: the engine's hour (recorded or generated) plus the sliders.
         conditions = live.step(now_utc)
         moon = moon_state(now_utc, site)
@@ -526,22 +567,26 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
             else "RUNNING"
         )
 
+        speed = f"{simulation_clock.speed}x (brain-limited)" if grid.brain_limited else f"{simulation_clock.speed}x"
         draw_text(
             screen, small_font,
-            f"{status}  |  {simulation_clock.speed}x  |  "
+            f"{status}  |  {speed}  |  "
             f"{sky_phase(conditions.sun.elevation)}  |  "
             f"{conditions.air_temperature_c:.0f} °C, "
             f"{conditions.precip_name if conditions.precip_mm_h >= 0.05 else conditions.cloud_name}",
             (790, 36), MUTED_COLOUR
         )
 
-        delta = state.delta_kw
-        draw_text(
-            screen, small_font,
-            f"Supply {format_power(state.supply_kw)}  |  Demand {format_power(state.total_demand_kw)}  |  "
-            f"dP {'+' if delta >= 0 else ''}{format_power(delta)}",
-            (790, 60), (120, 220, 140) if delta >= 0 else (240, 110, 110)
-        )
+        # The top bar shows the grid's frequency (and the brain's mode), not a mismatch any more.
+        if grid.status is not None:
+            hz = grid.status.frequency_hz
+            word, colour = frequency_state(hz, grid.sheets["grid"]["frequency_hz"])
+            x = 790
+            for text, colour in ((f"{hz:.3f} Hz ({word})", colour),
+                                 (f"  |  demand {grid.flows['demand']:.1f} MW  |  brain ", MUTED_COLOUR),
+                                 (grid.brain_mode.upper(), MODE_COLOUR.get(grid.brain_mode, TEXT_COLOUR))):
+                draw_text(screen, small_font, text, (x, 60), colour)
+                x += small_font.size(text)[0]
 
         pygame.draw.rect(
             screen,
@@ -598,24 +643,16 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
                 state,
                 engine,
                 tile_sun,
+                grid,
             )
 
-            draw_grid_summary(
-                screen,
-                small_font,
-                state,
-                city.total_homes,
-            )
+            draw_grid_panel(screen, font, small_font, SUMMARY_PANEL, grid)
 
         elif current_view == "control":
-            control_panel.draw(screen, modes, conditions, state, engine.fleet)
+            control_panel.draw(screen, modes, conditions, state, engine.fleet, grid)
 
         else:
-            draw_text(
-                screen, font,
-                "Live graphs will be built here.",
-                (45, 125)
-            )
+            graphs_view.draw(screen, content_rectangle.inflate(-20, -20), grid, site.timezone)
 
         # ------------------------------------------
         # Footer and completed frame
@@ -628,7 +665,7 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
             draw_text(
                 screen,
                 small_font,
-                f"US reference: {NOMINAL_FREQUENCY_HZ:.1f} Hz"
+                f"US nominal: {NOMINAL_FREQUENCY_HZ:.0f} Hz"
                 " | Drag: Move | Wheel: Zoom | Click: Inspect"
                 " | Space: Pause | Home: Fit | Time: Control Panel tab | Esc: Exit",
                 (25, 755),
@@ -655,6 +692,8 @@ if __name__ == "__main__":
     parser.add_argument("--generator", default="lstm", choices=["lstm", "analog"],
                         help="LIVE's weather: the LSTM (default) or analog days (the baseline, for comparisons)")
     parser.add_argument("--start", help='developer option: open REPLAY at this Houston time, e.g. "2024-07-08 08:00"')
+    parser.add_argument("--warmup", type=float, default=0.0,
+                        help="developer option: run the grid this many simulated hours before opening (graphs)")
     arguments = parser.parse_args()
     sys.exit(main(arguments.frames, arguments.screenshot, arguments.view, arguments.select, arguments.start,
-                  arguments.mode, arguments.generator))
+                  arguments.mode, arguments.generator, arguments.warmup))

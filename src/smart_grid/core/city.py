@@ -244,22 +244,6 @@ class City:
     def total_homes(self):
         return sum(tile.homes for tile in self.house_tiles)
 
-    def balance_kw(self, sim_hour=0.0):
-        """Supply, demand and the mismatch, in kW.
-
-        delta_kw = sum of every power_kw (the power-balance equation).
-        > 0 means surplus (frequency would rise), < 0 means shortage.
-        """
-        powers = [b.power_kw_at(sim_hour) for b in self.buildings]
-
-        supply = sum(p for p in powers if p > 0)
-        demand = -sum(p for p in powers if p < 0)
-
-        return {
-            "supply_kw": supply,
-            "demand_kw": demand,
-            "delta_kw": supply - demand,
-        }
 
 
 # ======================================================================

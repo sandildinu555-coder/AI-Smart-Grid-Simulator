@@ -28,6 +28,7 @@ from smart_grid.core.conditions import (
     slider_for,
 )
 from smart_grid.virtual_city_engine.modes import LIVE, REPLAY, SCENARIO
+from ui.grid_panels import draw_brain_log
 
 PANEL = pygame.Rect(735, 108, 515, 614)
 X0 = 750
@@ -201,8 +202,9 @@ class ControlPanel:
         pygame.draw.rect(screen, colour, rect, border_radius=7)
         self._text(screen, label, rect.center, font or self.small, TEXT if enabled else DISABLED, centre=True)
 
-    def draw(self, screen, modes, conditions, state, fleet):
-        """modes: the ModeController; state: the Virtual City Engine's CityState for this hour."""
+    def draw(self, screen, modes, conditions, state, fleet, grid=None):
+        """modes: the ModeController; state: the Virtual City Engine's CityState for this hour;
+        grid: the live grid (control_room.LiveGrid), for the grid line and the brain log."""
         clock = modes.clock
         pygame.draw.rect(screen, (24, 36, 54), PANEL, border_radius=12)
 
@@ -225,6 +227,7 @@ class ControlPanel:
         self._button(screen, self.faster_button, "+")
         self._button(screen, self.reset_button, "RESET")
         status = ("end of data" if modes.end_of_data else "clock paused" if clock.paused
+                  else "brain-limited speed" if grid is not None and grid.brain_limited
                   else f"clock running, {clock.speed}x")
         self._text(screen, status, (PANEL.right - 14, 196), self.tiny, MUTED, right=True)
 
@@ -250,8 +253,9 @@ class ControlPanel:
         else:
             self._draw_recorded(screen, conditions, modes)
 
-        # --- What the town feels -------------------------------------------------------------
-        self._draw_readout(screen, conditions, state, fleet)
+        # --- What the town feels, and what the brain decided ---------------------------------
+        self._draw_readout(screen, conditions, state, fleet, grid)
+        draw_brain_log(screen, self.small, self.tiny, pygame.Rect(X0 - 5, 636, 498, 82), grid)
 
     def _draw_recorded(self, screen, conditions, modes):
         """REPLAY: the recorded weather this hour, as text (a recording has no sliders)."""
@@ -306,10 +310,10 @@ class ControlPanel:
         fahrenheit = c.air_temperature_c * 9 / 5 + 32
         return f"{c.air_temperature_c:.1f} °C  /  {fahrenheit:.0f} °F"
 
-    def _draw_readout(self, screen, c, state, fleet):
-        box = pygame.Rect(X0 - 5, 556, 498, 158)
+    def _draw_readout(self, screen, c, state, fleet, grid=None):
+        box = pygame.Rect(X0 - 5, 556, 498, 76)
         pygame.draw.rect(screen, DARK, box, border_radius=8)
-        self._text(screen, "WHAT THE TOWN DOES THIS HOUR (ENGINE)", (X0 + 6, 564), self.tiny, ACCENT)
+        self._text(screen, "THE TOWN THIS HOUR", (X0 + 6, 564), self.tiny, ACCENT)
 
         temps = list(state.solar.tile_cell_temp_c.values())
         panel_temp = sum(temps) / len(temps) if temps else c.air_temperature_c
@@ -318,16 +322,19 @@ class ControlPanel:
         source = {"dataset": "recorded 2022-2024 hour", "dataset x model ratio": "recorded hour x demand model",
                   "model": "demand model on generated weather"}.get(state.demand_source, state.demand_source)
 
+        if grid is not None and grid.status is not None:
+            f = grid.flows
+            supply = (f"Grid: {grid.status.frequency_hz:.3f} Hz  ·  nuclear {f['nuclear']:.1f}  ·  solar {f['solar']:.1f}"
+                      f"  ·  battery {f['battery']:+.1f}  ·  flywheels {f['flywheels']:+.1f} MW", TEXT)
+        else:
+            supply = ("Grid: starting...", MUTED)
         lines = [
             (f"Rooftop solar: {solar / 1000:.2f} MW  ({share:.0f} % of {fleet.dc_capacity_kw / 1000:.1f} MW panels, "
-             f"{panel_temp:.0f} °C)", SOLAR),
+             f"{panel_temp:.0f} °C)  ·  sunlight {c.ghi:.0f} W/m²", SOLAR),
             (f"Demand: houses {state.houses_kw / 1000:.2f} MW  ·  facilities {state.business_kw / 1000:.2f} MW  ·  "
              f"data center {state.data_center_kw / 1000:.1f} MW (PUE {state.data_center['pue']:.2f})", TEXT),
-            (f"Supply {state.supply_kw / 1000:.2f} MW  ·  demand {state.total_demand_kw / 1000:.2f} MW  ·  "
-             f"dP {state.delta_kw / 1000:+.2f} MW", TEXT),
-            (f"Sunlight: {c.ghi:.0f} W/m²  (clear sky {c.ghi_clear:.0f})  ·  {c.cloud_name}  ·  "
-             f"humidity {c.humidity_pct:.0f} %", TEXT),
-            (f"Demand from: {source}", MUTED),
+            supply,
         ]
         for i, (line, colour) in enumerate(lines):
-            self._text(screen, line, (X0 + 6, 586 + i * 24), self.tiny, colour)
+            self._text(screen, line, (X0 + 6, 582 + i * 16), self.tiny, colour)
+        self._text(screen, f"demand from: {source}", (box.right - 8, 564), self.tiny, MUTED, right=True)

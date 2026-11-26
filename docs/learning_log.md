@@ -193,3 +193,14 @@ return float(cop) if cop.ndim == 0 else cop          # 9
 - **The energy chain has a direction.** Battery → flywheels (only above 30 %), grid → battery, never flywheel → battery. A flywheel that refills a battery just turns stored energy into losses at both ends.
 - **E = ½ I ω²:** one Gen4 rotor at 16,000 rpm (1,676 rad/s) holds 33.3 kWh, so I = 2E / ω² = 85 kg m². At 70 % it spins 11,200 rpm and holds 49 % of that.
 - **Count every kind of waste.** A reactor at its floor with its valves held part-closed for hours wastes steam exactly like the bypass; the scorecard now counts it.
+
+## Stage 6B: the brain inside the app
+
+**What changed:** `python app.py` now runs the grid brain every simulated second, in REPLAY and LIVE: the city's meters go to the brain, its commands go to the simulated equipment, and the frequency and flows come back to the screen.
+
+**What I learned:**
+- **A wall needs a door, and the door belongs to neither side.** The world and the brain still never import each other; `control_room/` is the one place that imports both, like a utility's SCADA system. The boundary test now checks both sides of the wall.
+- **Hours vs seconds.** The engine thinks in hours, the physics in tenths of a second. An hour's average sits at its middle, so a straight line through the middles keeps every hour's energy right; a small smooth wiggle gives the flywheels something real to answer.
+- **Never skip physics to keep up.** At high speeds the app can't simulate every second in real time. Skipping seconds would hide the very dips the brain is there to catch, so the clock waits for the grid instead ("brain-limited speed").
+- **Sources = demand, up to the spinning mass.** Every second, what the sources give minus what the town draws is exactly the swing equation's imbalance: the energy the spinning mass gives or takes. It averages a few tens of kW on a 30 MW town.
+- **A system must start cold.** On 1 Jan 2022 the forecaster has no week of history. A planner that can only forecast would crash; one that plans flat at what it measures, and lets feedback do the rest, keeps the lights on until the forecaster can take over.

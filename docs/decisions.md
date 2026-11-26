@@ -1142,3 +1142,35 @@ The brain may only request; the equipment decides what is possible.
 **Flags:**
 - The brain's module rule uses the forecast, so a forecast just above the line flips a whole day to two modules.
 - A module's 6 h start is modelled, but no scenario starts one mid-run; the planner's change at midnight is ready by 06:00.
+
+## Stage 6B: the grid brain inside the app (REPLAY and LIVE)
+
+**Decision:** the app now runs the real chain every simulated second:
+
+    city engine (world) -> meters -> grid brain -> commands -> equipment (world) -> frequency and flows -> the screen
+
+**Where the wiring lives: a new package, `src/smart_grid/control_room/`.** WHY: the world must never import the brain (and the brain never the world), so the join can't live in `virtual_city_engine/` or `grid_assets/`. It is the app's "SCADA": it imports both sides, and passes only `MeterReading` / `GridStatus` / `Command` between them. `test_boundary.py` now also checks the other side of the wall: no world file imports `grid_brain` or `control_room`, and `control_room` imports no Pygame.
+- `city_signal.py`: the engine's hours as a signal every second (straight lines through the hours' middles, ±1 % smooth meter wiggle; `config/grid.yaml meters:`). The stress tests read an engine hour the same way (`city_hour`).
+- `brain_feed.py`: the brain's data. REPLAY: `data_for_brain/` exactly. LIVE: the world builds the same tables from the generated year: the last 8 days of meters (`# ASSUMPTION:` 8, not 28: each generated hour costs ~45 ms) and each day's forecast = that day's generated weather + the same forecast errors (`weather_service`). The brain never sees the weather to come.
+- `live_grid.py`: city + equipment + brain, in step with the app's clock, plus the last 24 h (one point a minute) for the Graphs tab.
+
+**Speed:** one simulated hour costs ~11 s of compute (the 0.1 s physics is most of it), so ~320 brain seconds per real second. 60x needs 60. Each frame may spend 60 % of its time on the grid (`config/grid.yaml app:`); if the clock gets ahead, it is pulled back to the grid's time and the screen says "brain-limited speed". WHY not skip seconds: a skipped second is physics that never happened (a frequency dip nobody saw).
+
+**A jump of the clock** (RESET, a mode change, `--start`) of more than 2 h, or backwards, starts the grid afresh there: the brain plans that day, and the equipment starts with the planned module count and a battery inside its planned band. One frame never moves the clock by more than 0.25 s of real time (`MAX_FRAME_SECONDS` in `app.py`). WHY: a frame that hung (LIVE's start-up, the warmup) used to count as minutes of real time: hours of simulated time at 60x, so the grid started afresh and the Graphs lost their history.
+
+**The first week of REPLAY (from 1 Jan 2022):** the forecaster needs 168 h of meters, and the normals need area meters, so on the first days the planner plans flat at what the meters show now ("no forecast yet" in the log), and "normal" is the anomaly rule's 100 kW floor. From day 8 on, the forecaster takes over.
+
+**Removed:** the 15 MW nuclear placeholder in `config/city.yaml`, `CityState.supply_kw` / `delta_kw` / `nuclear_kw` and `City.balance_kw`. The engine is the demand side only; the grid supplies it.
+
+**The screen:**
+- **Inspector:** the nuclear plant (status and modules running, output and % of rated, the brain's setpoint, rated / floor, ramping in MW/min, steam bypass), the flywheel storage (each bank's % of max, rpm, rad/s, usable MWh, power with + = absorbing, status normal / warning / resting) and the battery (charge %, MWh, power, mode, the 30 % reserve line, with a bar).
+- **GRID panel:** frequency (green normal / yellow alert / red emergency, always with the word), the five sources, demand (and the data center), sources = demand with the gap the spinning mass covers, the brain's mode and last decision. The top bar shows the frequency instead of dP.
+- **Graphs:** the last 24 simulated hours: frequency (minute average with its lowest-highest band), sources stacked against demand, the three flywheel speeds, battery charge. One y-axis per chart; colours from a palette validated for colour-blind readers on the app's dark panel.
+- **Control Panel:** a "Brain log" box with the last 5 decisions.
+
+**Tests:** a whole simulated day in REPLAY and in LIVE balances: sources − demand equals the swing equation's imbalance every second (nothing appears or vanishes), that imbalance averages under 0.15 MW, and the frequency never leaves its safe band. The inspectors show no placeholder text.
+
+**Flags:**
+- LIVE's start-up takes ~50 s (writing the LSTM's year, then 8 days of meters for the brain).
+- In LIVE the brain's meter history comes from the engine's hours as they are computed, sliders included; a slider set long ago is in the history from then on.
+- A whole-plant trip or a fault can't be triggered in the app yet: that is SCENARIO mode's job.

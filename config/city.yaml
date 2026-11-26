@@ -8,8 +8,9 @@
 # The power_kw numbers below are placeholders. While the app runs, the Virtual
 # City Engine supplies live values for the houses and the five facilities from
 # the Dream City dataset (config/dataset.yaml), and the data center's from its
-# physics formula (data_center: below). The nuclear plant keeps its placeholder
-# size until the grid brain's phase.
+# physics formula (data_center: below). The nuclear plant, the flywheels and the
+# battery have none: they are the utility's equipment (config/grid.yaml), run
+# second by second by the grid brain (src/smart_grid/control_room/).
 
 # Where the town is: Houston, Texas (the NASA POWER grid point the dataset uses).
 # US Central time, with daylight saving: CDT in summer, CST in winter.
@@ -114,12 +115,12 @@ roads:
 # tile = back (top) corner of the footprint, size = [cols, rows] it covers.
 buildings:
   # Generation and grid
-  - {id: nuclear,     type: nuclear_plant, tile: [3, 15],  size: [4, 4], power_kw: 15000}  # placeholder size
+  - {id: nuclear,     type: nuclear_plant, tile: [3, 15],  size: [4, 4]}  # 2 modules: config/grid.yaml
   - {id: substation,  type: substation,    tile: [8, 10],  size: [3, 3], power_kw: 0}
 
-  # Storage (positive when discharging)
-  - {id: flywheel,    type: flywheel,      tile: [8, 5],   size: [3, 3], power_kw: 0}
-  - {id: battery,     type: battery,       tile: [11, 5],  size: [2, 2], power_kw: 0}
+  # Storage (the utility's equipment: config/grid.yaml)
+  - {id: flywheel,    type: flywheel,      tile: [8, 5],   size: [3, 3]}
+  - {id: battery,     type: battery,       tile: [11, 5],  size: [2, 2]}
 
   # Loads
   - {id: data_center, type: data_center,   tile: [3, 6],   size: [4, 5]}  # power: the data_center: section

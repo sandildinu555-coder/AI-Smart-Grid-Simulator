@@ -182,7 +182,6 @@ class CityState:
     solar: object                      # the rooftop fleet's full output (FleetOutput)
     facilities_kw: dict                # hospital, police, school, town_hall, mall
     data_center_kw: float              # kW drawn (positive): IT + cooling + overheads
-    nuclear_kw: float
     demand_source: str                 # where the demand came from (see VirtualCityEngine)
     data_center: dict = None           # its breakdown: it_kw, cooling_kw, fans_kw, losses_kw, other_kw,
                                        # total_kw, pue (data_center.power_kw at this hour's temperature)
@@ -201,18 +200,9 @@ class CityState:
 
     @property
     def total_demand_kw(self):
-        """Everything the town uses: houses + facilities + data center."""
+        """Everything the town uses: houses + facilities + data center.
+        (What SUPPLIES it, second by second, is the grid's job: src/smart_grid/control_room/.)"""
         return self.houses_kw + self.business_kw + self.data_center_kw
-
-    @property
-    def supply_kw(self):
-        """Everything feeding the town: the reactor plus every rooftop."""
-        return self.nuclear_kw + self.rooftop_solar_kw
-
-    @property
-    def delta_kw(self):
-        """dP = supply - demand. Positive: surplus (frequency would rise); negative: shortage."""
-        return self.supply_kw - self.total_demand_kw
 
 
 class VirtualCityEngine:
@@ -236,7 +226,7 @@ class VirtualCityEngine:
 
     def __init__(self, mode="replay", start=None, seed=2026, city=None, dataset=None, facilities=None,
                  demand_model=None, generator=None):
-        from smart_grid.core.city import load_city, read_city_config
+        from smart_grid.core.city import load_city
         from smart_grid.core.site import load_site
         from smart_grid.solar.rooftop_solar import RooftopSolarFleet
         from smart_grid.virtual_city_engine.house_tiles import load_house_tiles
@@ -259,9 +249,8 @@ class VirtualCityEngine:
         if mode == "generate" and generator is None:
             raise RuntimeError("generate mode needs a weather generator")
 
-        placeholders = {b["id"]: float(b.get("power_kw", 0.0)) for b in read_city_config()["buildings"]}
-        self.nuclear_kw = placeholders.get("nuclear", 0.0)               # placeholder until the grid physics
         # The data center has no placeholder: _compute works it out every hour (data_center.py).
+        # The supply side (reactor, battery, flywheels) is the grid's: src/smart_grid/control_room/.
 
         self.overrides = {}            # weather column -> value in real units
         self.override_since = {}       # weather column -> first UTC hour it applies
@@ -421,5 +410,5 @@ class VirtualCityEngine:
         return CityState(hour_utc=hour, local=hour.tz_convert(self.site.zone).to_pydatetime(), mode=self.mode,
                          weather=weather, overridden=overridden, tiles=tiles, solar=output,
                          facilities_kw={k: float(v) for k, v in facilities.items()},
-                         data_center_kw=dc["total_kw"], nuclear_kw=self.nuclear_kw, demand_source=source,
+                         data_center_kw=dc["total_kw"], demand_source=source,
                          data_center=dc)

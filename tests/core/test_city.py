@@ -58,14 +58,10 @@ def test_load_shedding_tiers_follow_the_spec(city):
     assert city.get("data_center").tier is None   # delayed, never shed
 
 
-def test_balance_is_the_sum_of_every_power_kw(city):
-    balance = city.balance_kw()
-
-    assert balance["delta_kw"] == pytest.approx(sum(b.power_kw for b in city.buildings))
-    assert balance["supply_kw"] == pytest.approx(15000)
-    # The data center has no placeholder power_kw any more: its power comes from
-    # its formula in the engine (virtual_city_engine/data_center.py).
-    assert balance["demand_kw"] == pytest.approx(800 + 60 + 200 + 80 + 600 + 2000 * 1.2)
+def test_the_utility_s_equipment_has_no_placeholder_power(city):
+    """The nuclear plant, flywheels and battery are run by the grid (config/grid.yaml),
+    not by a placeholder number in city.yaml."""
+    assert all(city.get(name).power_kw == 0.0 for name in ("nuclear", "flywheel", "battery"))
 
 
 def test_building_at_finds_the_owner_of_a_tile(city):

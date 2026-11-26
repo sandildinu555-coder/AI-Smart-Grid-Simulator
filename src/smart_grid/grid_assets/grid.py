@@ -75,6 +75,7 @@ class GridEquipment:
         self.blackout = False
         self.events = []                       # (what, detail) protection did by itself
         self.repaired = set()                  # areas the repair crew has fixed (the brain may reconnect them)
+        self.imbalance_mw = 0.0                # the last sub-step's supply - demand (MW)
 
     # ═══════════════════════════════════════════════════════════════════
     # The brain's requests (clipped by each machine to what it can do)
@@ -191,6 +192,7 @@ class GridEquipment:
             p += with_inertia - powers[lead.name]
             powers[lead.name] = with_inertia
             self.frequency.step(h, p, h_phys)
+            self.imbalance_mw = p              # supply - demand: what the spinning mass (and damping) covers
             for bank in self.flywheels:
                 bank.step(h, powers[bank.name])
 

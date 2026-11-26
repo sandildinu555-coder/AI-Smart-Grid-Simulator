@@ -188,3 +188,28 @@ def test_the_checker_catches_a_city_file_in_code_but_not_in_a_docstring():
 def test_the_checker_catches_the_forecaster_reading_area_meters():
     words = code_words("meters = load_area_meters(config)")
     assert any("area_meter" in w for w in words)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 5. The other side of the wall: the world never imports the brain
+#    (only the wiring may join them: scripts/run_brain_scenarios.py and
+#    src/smart_grid/control_room/, the app's control room)
+# ═══════════════════════════════════════════════════════════════════════════
+
+WORLD_PACKAGES = [ROOT / "src" / "smart_grid" / "virtual_city_engine", ROOT / "src" / "smart_grid" / "grid_assets"]
+CONTROL_ROOM = ROOT / "src" / "smart_grid" / "control_room"
+
+
+@pytest.mark.parametrize("path", [p for folder in WORLD_PACKAGES for p in sorted(folder.glob("*.py"))],
+                         ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_the_world_imports_neither_the_brain_nor_the_control_room(path):
+    package = f"smart_grid.{path.parent.name}"
+    names = imported_names(path.read_text(encoding="utf-8"), package)
+    assert not [n for n in names if n.startswith(("smart_grid.grid_brain", "smart_grid.control_room"))]
+
+
+@pytest.mark.parametrize("path", sorted(CONTROL_ROOM.glob("*.py")), ids=lambda p: p.name)
+def test_the_control_room_draws_nothing(path):
+    """The wiring is engine side too: no Pygame, no ui (a web front end could replace them)."""
+    names = imported_names(path.read_text(encoding="utf-8"), "smart_grid.control_room")
+    assert not [n for n in names if n.split(".")[0] in ("pygame", "ui")]

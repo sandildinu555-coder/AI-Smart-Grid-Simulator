@@ -133,3 +133,25 @@ breakers:
     training_share: 0.50       # ASSUMPTION: half of the server load is training jobs that can pause
                                # (inference, the live requests, never pauses)
     pause_time_s: 30.0         # ASSUMPTION: jobs checkpoint and pause within ~30 s (ramp)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The city, second by second (world side: src/smart_grid/control_room/city_signal.py
+# and scripts/run_brain_scenarios.py). The engine gives HOURLY values; between them
+# each meter follows a straight line through the middles of the hours, plus a wiggle.
+# ─────────────────────────────────────────────────────────────────────────────
+meters:
+  noise_fraction: 0.01         # ASSUMPTION: +-1 % on every meter (real loads and roofs wiggle, and the
+                               # flywheels need wiggles to answer)
+  noise_time_constant_s: 30.0  # ASSUMPTION: the wiggle wanders over ~30 s (smooth, not white noise)
+  seed: 2026                   # same seed, same wiggles
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The app's live grid (src/smart_grid/control_room/live_grid.py)
+# ─────────────────────────────────────────────────────────────────────────────
+app:
+  brain_budget_fraction: 0.6   # ASSUMPTION: the brain and the physics may use 60 % of each frame;
+                               # the rest draws the city. Past that the clock slows itself down
+                               # ("brain-limited speed")
+  restart_after_jump_h: 2.0    # a clock jump of more than 2 h (or backwards) starts the grid afresh
+                               # there instead of simulating every second in between
+  history_hours: 24            # the Graphs tab shows the last 24 simulated hours, one point a minute

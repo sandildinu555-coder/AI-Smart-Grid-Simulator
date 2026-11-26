@@ -71,7 +71,6 @@ Concept and math first, then build together with every block explained, then an 
    - `docs/learning_log.md`.
 4. Next for the brain:
    - ML anomaly detection for the sneaky events (cyber attacks, fake meters);
-   - showing the brain in the app;
    - the headline experiment: shift data center training into the sunny hours that are curtailed today.
 
 ## Full brief for Claude Code
@@ -201,7 +200,7 @@ The app runs Dream City end to end: `python app.py`. The full folder map and the
 commands are in README.md; how every part was built, in what order to read the
 files, and questions to test understanding are in docs/walkthrough.md.
 
-The grid brain (Sandil's project) runs outside the app for now, in five stages:
+The grid brain (Sandil's project) was built in five stages, then put inside the app (stage 6):
 
 | Stage | Command | Output |
 | --- | --- | --- |
@@ -209,7 +208,8 @@ The grid brain (Sandil's project) runs outside the app for now, in five stages:
 | 2 | `python scripts/train_forecaster.py` | Algorithm 1, the nuclear-need forecast, and `docs/forecast_report.md` |
 | 3 | `python scripts/size_grid.py` | the equipment sizes |
 | 4 | — | Algorithm 2, `grid_brain/control_algorithm.py` |
-| 5 | `python scripts/run_brain_scenarios.py` | eight stress tests and `docs/brain_report.md` |
+| 5 | `python scripts/run_brain_scenarios.py` | nine stress tests (with h2, one module tripping) and `docs/brain_report.md` |
+| 6 | `python app.py` | the brain runs Dream City every simulated second, in REPLAY and LIVE (`src/smart_grid/control_room/`) |
 
 THE BIG RULE: the city is a black box to the brain. Rule 6 below says how the code enforces it.
 
@@ -224,7 +224,7 @@ THE BIG RULE: the city is a black box to the brain. Rule 6 below says how the co
    - `src/smart_grid/grid_brain/` imports nothing from the project except `smart_grid.core.grid_interface`.
    - It reads only `data_for_brain/`, `config/brain.yaml` and `config/grid.yaml` (its own equipment's datasheets).
    - It talks to the world only through `MeterReading`, `GridStatus` and `Command`.
-   - The world (`virtual_city_engine/`, `grid_assets/`) never imports the brain either; `scripts/run_brain_scenarios.py` wires them.
+   - The world (`virtual_city_engine/`, `grid_assets/`) never imports the brain either; `scripts/run_brain_scenarios.py` and the app's `control_room/` wire them.
    - `tests/grid_brain/test_boundary.py` fails if any of this is broken.
 
 ### Folder layout
@@ -243,7 +243,8 @@ Smart Grid Simulator/
 │   │                           # weather_statistics, weather_service, modes, data_center
 │   ├── grid_assets/            # the equipment (world side): nuclear_plant, battery, flywheels,
 │   │                           # grid_frequency, breakers, grid, world
-│   └── grid_brain/             # the brain: brain_data, nuclear_forecast, control_algorithm
+│   ├── grid_brain/             # the brain: brain_data, nuclear_forecast, control_algorithm
+│   └── control_room/           # the app's wiring (world <-> brain): city_signal, brain_feed, live_grid
 ├── ui/                         # Pygame: camera and every drawing file
 ├── tests/                      # mirrors src/, ui/ and scripts/
 ├── data_for_city/              # data card + figures (raw/, processed/ are git-ignored)
@@ -258,8 +259,9 @@ Smart Grid Simulator/
 
 Three tabs at the top: City, Graphs, Control Panel.
 
-- City: animated day and night; click a house tile (100 homes) to see its homes, electricity demand, solar generation, panel size, sky above and size factor. Scroll-wheel zoom; time is controlled only from the Control Panel.
-- Graphs: supply vs demand over time, frequency, reactor output, flywheel speed, battery charge, data center load.
+- City: animated day and night; click a house tile (100 homes) to see its homes, electricity demand, solar generation, panel size, sky above and size factor. Click the nuclear plant, the flywheel storage or the battery for their live numbers (modules running, setpoint, rpm and rad/s, charge against the 30 % reserve line). The GRID panel (bottom right) shows the frequency, every source, the demand, the balance and the brain's mode and last decision; the top bar shows the frequency. Scroll-wheel zoom; time is controlled only from the Control Panel.
+- Graphs: the last 24 simulated hours, one point a minute: frequency, sources stacked against demand, the three flywheel speeds, battery charge.
+- The brain runs every simulated second with 0.1 s physics, like the stress tests (`src/smart_grid/control_room/live_grid.py`). If a frame can't keep up (a high speed), the clock slows itself and the screen says "brain-limited speed". The Control Panel shows the brain's last 5 decisions.
 - Control Panel has three modes, in this order: REPLAY | LIVE | SCENARIO. PAUSE, −, speed, + and RESET work in REPLAY and LIVE. The logic is in `src/smart_grid/virtual_city_engine/modes.py`.
 - REPLAY (default): recorded weather and electricity plus the data center formula. Starts at `simulation.replay_start` (2022-01-01 00:00 Houston), and pressing REPLAY always restarts there. No weather sliders. Pauses at the end of the data ("End of recorded data.").
 - LIVE: starts at the laptop's clock (shown in its own zone, with Houston's time beside it). Weather from the weather LSTM, electricity from the demand model plus the data center formula. Sliders for cloud, rain, wind and temperature (0–100) override the weather until AUTO or RESET TO REALISTIC; the city must react realistically. `python app.py --mode live --generator analog` uses analog days instead, for comparisons.

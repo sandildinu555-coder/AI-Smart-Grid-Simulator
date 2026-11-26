@@ -56,6 +56,14 @@ Time is controlled only from this tab.
 | **SCENARIO** | coming soon (shown greyed out) | | | |
 
 Years after the last one in `data_center.it_capacity_kw_by_year` keep the last year's server capacity, so LIVE runs in 2027 too.
+
+**The grid brain runs in both modes**, every simulated second with 0.1 s physics (`src/smart_grid/control_room/`):
+the city's meters go to the brain, its commands go to the simulated reactor modules, battery and flywheels, and the
+frequency and power flows come back to the screen. In REPLAY the brain reads `data_for_brain/`; in LIVE the world
+builds the same tables (the last 8 days of meters and each day's forecast with the same errors) from the generated
+year. A slider changes the world; the brain only sees its meters move. If a frame can't fit all the brain's seconds
+(a high speed), the clock slows itself and the screen says "brain-limited speed".
+`python app.py --start "2024-08-20 00:00" --warmup 24` runs a day before opening, so the Graphs tab has a history.
 The mode logic is engine side, in `src/smart_grid/virtual_city_engine/modes.py`, and is tested without a window.
 
 ## Folder map
@@ -83,6 +91,9 @@ src/smart_grid/                 the engine side: never imports Pygame
   grid_assets/                  the equipment, simulated (world side): nuclear_plant, battery, flywheels,
                                 grid_frequency (swing equation), breakers, grid (all wired together),
                                 world (city + equipment + any controller, second by second)
+  control_room/                 the app's wiring: the city every second (city_signal), the brain's data in
+                                REPLAY and LIVE (brain_feed), city + equipment + brain kept in step with the
+                                app's clock, with 24 h of history for the Graphs tab (live_grid)
 ui/                             camera and every drawing file (Pygame)
 tests/                          mirrors src/, ui/ and scripts/
 data_for_city/                  the data card (README.md) and figures; raw/ and processed/ are git-ignored

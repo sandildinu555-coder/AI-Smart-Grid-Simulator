@@ -21,7 +21,7 @@ def a_state(hour, solar=(0.0, 0.0)):
     tiles["net_kw"] = tiles["demand_kw"] - tiles["solar_kw"]
     facilities = {"hospital": 330.0, "police": 15.0, "school": 60.0, "town_hall": 30.0, "mall": 280.0}
     return CityState(hour_utc=hour, local=None, mode="replay", weather={}, overridden=(), tiles=tiles, solar=None,
-                     facilities_kw=facilities, data_center_kw=20_000.0, nuclear_kw=0.0, demand_source="test")
+                     facilities_kw=facilities, data_center_kw=20_000.0, demand_source="test")
 
 
 def a_table(hours):

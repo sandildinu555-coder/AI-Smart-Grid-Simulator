@@ -5,9 +5,10 @@
     python scripts/run_brain_scenarios.py --minutes 20  (every window cut to 20 minutes: a smoke test)
     python scripts/run_brain_scenarios.py --report      (rebuild docs/brain_report.md from the saved results)
 
-THE WIRING. This script is the only place where the world (the city's recorded
-2024 hours and the simulated equipment) meets the grid brain, and even here
-they only talk through MeterReading / GridStatus / Command.
+THE WIRING. This script (and the app's control room, src/smart_grid/control_room/)
+is where the world (the city's recorded 2024 hours and the simulated equipment)
+meets the grid brain, and even here they only talk through MeterReading /
+GridStatus / Command.
 
 The world, second by second:
   - THE CITY: every area's demand and every house tile's rooftop solar from the
@@ -98,17 +99,13 @@ SCENARIOS = [
 # ═══════════════════════════════════════════════════════════════════════════
 
 def city_hours(engine, first_utc, n_hours: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """REPLAY's hours: demand per area and rooftop solar per house tile (kW)."""
-    demand, solar = [], []
+    """REPLAY's hours: demand per area and rooftop solar per house tile (kW).
+    The same reading of an engine hour as the app's (control_room.city_signal.city_hour)."""
+    from smart_grid.control_room.city_signal import city_hour
+
     hours = pd.date_range(first_utc, periods=n_hours, freq="h")
-    for hour in hours:
-        state = engine.state_at(hour)
-        row = dict(state.tiles["demand_kw"])
-        row.update(state.facilities_kw)
-        row["data_center"] = state.data_center_kw
-        demand.append(row)
-        solar.append(dict(state.tiles["solar_kw"]))
-    return pd.DataFrame(demand, index=hours), pd.DataFrame(solar, index=hours)
+    rows = [city_hour(engine.state_at(hour)) for hour in hours]
+    return (pd.DataFrame([d for d, _ in rows], index=hours), pd.DataFrame([s for _, s in rows], index=hours))
 
 
 def to_seconds(hourly: pd.DataFrame, start_utc, seconds: int) -> dict:
