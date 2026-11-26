@@ -80,10 +80,11 @@ class NuclearPlant:
         return self.setpoint_mw
 
     def trip(self):
-        """Protection: off the grid at once. A tripped reactor stays off."""
+        """Protection: off the grid at once. A tripped reactor stays off, and it has
+        no setpoint any more (requests are ignored until a restart, hours away)."""
         self.tripped = True
         self.reactor_mw = self.loan_mw = self.bypass_mw = self.governor_mw = 0.0
-        self.output_mw = 0.0
+        self.output_mw = self.setpoint_mw = 0.0
 
     @property
     def inertia_mws(self) -> float:

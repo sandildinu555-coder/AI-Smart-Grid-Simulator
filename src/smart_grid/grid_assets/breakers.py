@@ -112,6 +112,10 @@ class Breakers:
         elif self.dc_mode == DC_BACKUP:
             self.closed[DATA_CENTER] = True
             self.backup[DATA_CENTER].stop()
+            if mode == DC_PAUSED:
+                # WHY at once: it pauses its jobs while still on its own generators, then
+                # reconnects at half load. Coming back at full load would re-create the shortage.
+                self.pause_level = 1.0
         self.dc_mode = mode
 
     def _check(self, area: str):
@@ -120,13 +124,17 @@ class Breakers:
 
     # ------------------------------------------------------------------ one physics sub-step
 
-    def step(self, dt: float, demand_kw: dict, solar_kw: dict, grid_up: bool = True) -> dict:
+    def step(self, dt: float, demand_kw: dict, solar_kw: dict, grid_up: bool = True, fault_kw: dict | None = None) -> dict:
         """Who is connected and what flows: the net kW each area draws from the grid.
 
-        demand_kw  each area's gross use this moment (kW)
+        demand_kw  each area's gross use this moment (kW): what its customers want
         solar_kw   each house tile's rooftop solar this moment (kW, after curtailment)
         grid_up    False during a blackout: nobody gets grid power
+        fault_kw   an area's FAULT (a short circuit), kW. It draws power only while its
+                   circuit is connected; isolated, it is dead. It is never counted as
+                   energy delivered or not delivered: it isn't anyone's use.
         """
+        fault_kw = fault_kw or {}
         hours = dt / 3600.0
         target = 1.0 if self.dc_mode == DC_PAUSED else 0.0
         step_size = dt / self.pause_time_s if self.pause_time_s > 0 else 1.0
@@ -145,7 +153,7 @@ class Breakers:
                 if generator is not None and generator.state != "off":
                     generator.stop()
                 sun = float(solar_kw.get(area, 0.0))
-                self.flows_kw[area] = use - sun
+                self.flows_kw[area] = use + float(fault_kw.get(area, 0.0)) - sun
                 self.connected_demand_kw += use
                 self.connected_solar_kw += sun
                 continue

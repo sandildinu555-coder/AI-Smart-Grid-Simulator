@@ -29,7 +29,7 @@ def run(equipment, controller: Callable, start_utc, seconds: int, city_at: Calla
 
     equipment   a grid.GridEquipment
     controller  controller(meters, status) -> Command (the grid brain, or anything else)
-    city_at     city_at(t_utc) -> (demand_kw by area, solar_kw by house tile)
+    city_at     city_at(t_utc) -> (demand_kw by area, solar_kw by house tile[, fault_kw by area])
     events      second number -> list of functions f(equipment), run at the start of that second
     record      record(t_utc, equipment, meters, status, command), called after every second
     """
@@ -39,9 +39,11 @@ def run(equipment, controller: Callable, start_utc, seconds: int, city_at: Calla
     for k in range(int(seconds)):
         for happen in events.get(k, ()):
             happen(equipment)
-        demand, solar = city_at(t)
+        city = city_at(t)
+        demand, solar = city[0], city[1]
+        faults = city[2] if len(city) > 2 else None
         for _ in range(substeps):
-            equipment.substep(demand, solar)
+            equipment.substep(demand, solar, faults)
         t = t + SECOND
         meters, status = equipment.meter_reading(t), equipment.status(t)
         command = controller(meters, status)

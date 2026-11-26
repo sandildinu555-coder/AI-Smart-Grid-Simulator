@@ -1,0 +1,37 @@
+{
+ "card": {
+  "key": "b",
+  "title": "Normal winter day",
+  "describe": "the January 2024 freeze: -7.1 C at 06:00; 6 sunny hours below the reactor's floor",
+  "lowest_hz": 59.96640007385454,
+  "highest_hz": 60.03250280455401,
+  "worst_rocof": -0.05389161411384094,
+  "unserved_kwh": 0.0,
+  "backup_kwh": 0.0,
+  "deferred_kwh": 0.0,
+  "cut": {},
+  "dc_paused_min": 0.0,
+  "dc_backup_min": 0.0,
+  "curtailed_kwh": 5593.418596516188,
+  "ramped_mw": 129.48082380387916,
+  "dumped_mwh": 0.0,
+  "nuclear_min": 20.2999999002483,
+  "nuclear_max": 28.87182312881728,
+  "breaks": {
+   "frequency_s": 0.0,
+   "flywheel_s": 0,
+   "battery_s": 0,
+   "blackout": false
+  },
+  "break_total": 0.0,
+  "decisions": 9
+ },
+ "decisions": [
+  "11:50:35 curtailing rooftop solar: 1.7 MW (battery full, reactor at its 20.3 MW floor)",
+  "15:09:35 curtailing rooftop solar ended after 198 min (peak 3.0 MW, 5.58 MWh)",
+  "15:09:47 curtailing rooftop solar: 0.5 MW (battery full, reactor at its 20.3 MW floor)",
+  "15:16:49 curtailing rooftop solar ended after 6 min (peak 0.7 MW, 0.01 MWh)",
+  "15:18:36 curtailing rooftop solar: 0.5 MW (battery full, reactor at its 20.3 MW floor)",
+  "15:20:20 curtailing rooftop solar ended after 1 min (peak 0.6 MW, 0.00 MWh)"
+ ]
+}

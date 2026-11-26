@@ -1,0 +1,38 @@
+{
+ "card": {
+  "key": "g",
+  "title": "Fault inside the school",
+  "describe": "+2 MW on a school morning; the crew fixes it 30 min later",
+  "lowest_hz": 59.863477195749404,
+  "highest_hz": 60.10454377718045,
+  "worst_rocof": 0.25997833242283896,
+  "unserved_kwh": 75.79267256742787,
+  "backup_kwh": 0.0,
+  "deferred_kwh": 0.0,
+  "cut": {
+   "school": {
+    "seconds": 1799.9999999994584,
+    "why": "isolate"
+   }
+  },
+  "dc_paused_min": 0.0,
+  "dc_backup_min": 0.0,
+  "curtailed_kwh": 0.0,
+  "ramped_mw": 22.00915081696376,
+  "dumped_mwh": 0.000171974146911601,
+  "nuclear_min": 24.705824239204397,
+  "nuclear_max": 26.21443057992589,
+  "breaks": {
+   "frequency_s": 0.0,
+   "flywheel_s": 0,
+   "battery_s": 0,
+   "blackout": false
+  },
+  "break_total": 0.0,
+  "decisions": 4
+ },
+ "decisions": [
+  "10:00:01 isolated school: +2.0 MW jump, 15.4x normal",
+  "10:30:01 restored school after 30 min (0.14 MW, room 9.1 MW)"
+ ]
+}

@@ -41,6 +41,7 @@ python app.py
 | `python scripts/export_meter_log.py` | writes the grid brain's only data, `data_for_brain/`: meter log, area meters, day-ahead weather forecasts (~5 min) |
 | `python scripts/train_forecaster.py` | the grid brain's forecasting contest: trains 7 models, saves the winner to `models/`, writes `docs/forecast_report.md` (~7 min) |
 | `python scripts/size_grid.py` | sizes the reactor, battery and flywheels from the data and prints the datasheet table (~1 min) |
+| `python scripts/run_brain_scenarios.py` | the grid brain's eight stress tests, second by second: scorecard in `docs/brain_report.md`, figures, decision logs (~10 min) |
 | `pytest` | runs every test |
 
 ## The three modes (Control Panel tab)
@@ -68,7 +69,8 @@ config/
   solar.yaml                    rooftop panels, inverters and the roof mix, with sources
   dataset.yaml                  what the Dream City dataset is built from
 scripts/                        build_dataset, validate_dataset, train_demand, train_weather,
-                                export_meter_log (city side), train_forecaster (brain side), size_grid
+                                export_meter_log (city side), train_forecaster (brain side), size_grid,
+                                run_brain_scenarios (the wiring: city + equipment + brain)
 src/smart_grid/                 the engine side: never imports Pygame
   core/                         site, clock, astronomy, sky, conditions, clouds, city, network,
                                 grid_interface (the brain <-> world messages)
@@ -86,7 +88,8 @@ tests/                          mirrors src/, ui/ and scripts/
 data_for_city/                  the data card (README.md) and figures; raw/ and processed/ are git-ignored
 data_for_brain/                 the grid brain's data, exported from the city (git-ignored)
 models/                         trained models (git-ignored)
-docs/                           decisions.md, learning_log.md, walkthrough.md, forecast_report.md, screenshots/
+docs/                           decisions.md, learning_log.md, walkthrough.md, forecast_report.md, brain_report.md,
+                                brain_logs/ (every decision of each stress test), figures/, screenshots/
 ```
 
 Design decisions and the reasons behind them are in `docs/decisions.md`.

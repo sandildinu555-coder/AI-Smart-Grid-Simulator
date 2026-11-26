@@ -1,0 +1,34 @@
+{
+ "card": {
+  "key": "e",
+  "title": "A cloud passes",
+  "describe": "the sunniest noon of 2024 (9.3 MW of rooftop solar): -80 % in 60 s, back after 15 min",
+  "lowest_hz": 59.95830576797486,
+  "highest_hz": 60.145701210481306,
+  "worst_rocof": 0.2653609490570404,
+  "unserved_kwh": 0.0,
+  "backup_kwh": 0.0,
+  "deferred_kwh": 0.0,
+  "cut": {},
+  "dc_paused_min": 0.0,
+  "dc_backup_min": 0.0,
+  "curtailed_kwh": 7394.837839636393,
+  "ramped_mw": 10.225492684758411,
+  "dumped_mwh": 0.0006842923927345441,
+  "nuclear_min": 18.382366045035422,
+  "nuclear_max": 22.86980609067597,
+  "breaks": {
+   "frequency_s": 0.0,
+   "flywheel_s": 0,
+   "battery_s": 0,
+   "blackout": false
+  },
+  "break_total": 0.0,
+  "decisions": 5
+ },
+ "decisions": [
+  "11:30:01 curtailing rooftop solar: 1.9 MW (battery charging, reactor at its 20.3 MW floor)",
+  "12:31:26 curtailing rooftop solar ended after 60 min (peak 4.6 MW, 2.15 MWh)",
+  "12:46:57 curtailing rooftop solar: 0.2 MW (battery charging, reactor at its 20.3 MW floor)"
+ ]
+}

@@ -143,3 +143,40 @@ return float(cop) if cop.ndim == 0 else cop          # 9
    - Moving heat with zero electricity means an infinite COP, so we return `np.inf`, and `power_kw` turns IT ÷ ∞ into 0 kW of cooling.
    - `np.where` decides element by element, so a whole year mixes free and paid hours with no Python `if`.
 9. **One number in, one number out;** an array in, an array out.
+
+---
+
+## Grid brain · the brain that runs the town (stages 1-5)
+
+**The idea in one line:** the brain is a power company. It sees meters, forecasts and its own datasheets, never the city's insides. It must plan the day, hold 60 Hz every second, and survive faults without anyone being hurt.
+
+**What I learned:**
+- **A wall you can test is a wall that holds.**
+  - `test_boundary.py` reads every brain file with Python's own parser: its imports, and the strings in its code.
+  - It also imports the whole brain in a fresh Python and lists every module that got loaded.
+  - It caught a real slip during the build: a report sentence named the city's config file.
+- **The validation set must look like what the model will face.**
+  - The data center grows every New Year. A model that predicts the *level* can only give back levels it has seen, so every level model ran 1.2–3.5 MW low all through 2024.
+  - Predicting the *change vs the same hour last week* fixes it from the 8th of January on.
+  - The validation months (Nov–Dec 2023) held no New Year, so they picked the wrong model. A backtest one year earlier, holding the 2023 New Year step, picked a change model without ever peeking at 2024.
+- **Under + over = MAE.** Averaging the shortfall and the surplus over *all* hours splits the error into its dangerous side (asking the reactor for too little) and its wasteful side.
+- **Who acts when depends on speed:**
+  - spinning mass (inertia) acts instantly;
+  - the flywheels' own droop acts within the second;
+  - the brain's setpoints, once a second;
+  - the battery within ~0.2 s of a setpoint;
+  - the reactor's quick step in seconds, its ramp over minutes.
+  - The brain's balance hands the gap from fast to slow units by itself.
+- **RoCoF = P / (2 H S_base) × f0.** Losing 5 MW with 6.3 s of inertia on a 40.6 MW base falls about 0.6 Hz/s. After a reactor trip only 2.3 s are left: three times faster.
+- **Storage can't hold every event: some need a pre-armed action.**
+  - A reactor trip at the peak loses ~34 MW, more than the 24 MW of flywheels.
+  - The brain *arms* a remedial action scheme: protection sends the data center to its own generators in the same instant.
+  - Without it, the frequency collapses before any brain can act.
+- **Opening a breaker at noon can make a shortage worse.** A house tile's inverters stop when its breaker opens (anti-islanding), so cutting a tile that is exporting also removes its solar. The brain never sheds an exporting tile.
+- **Explicit Euler has a speed limit:** dt < 4H / (D + K). After a trip H is tiny, so the physics takes smaller steps, like slow motion for the fast moments.
+- **Two bugs worth telling in an interview:**
+  - *"Never happened" is not "not happening now".* ∞ is right for "seconds since the last switch" but wrong for "seconds in alarm". That one helper made a calm grid shed the data center.
+  - *Feedback on a fast output oscillates.* A setpoint that chased the reactor's own output (moved in 2 s by the steam bypass) swung 6 → 22 → 8 MW. A target that depends only on the state fixed it.
+- **Forecast errors size the battery.** The 99th-percentile hourly miss was 2.86 MW, so a 3 MW battery covers it, and the reactor's 4 MW quick step backs it up. The midday surplus is a different job: that energy is curtailed today, which is what the headline experiment (shifting data center training into sunny hours) will go after.
+
+**Still to do:** redo the stage drills (the hand calculations at each STOP), then change one rule alone, e.g. "shed the school before the mall", and see which test fails first.

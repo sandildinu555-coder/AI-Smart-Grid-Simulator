@@ -1,0 +1,148 @@
+{
+ "card": {
+  "key": "h",
+  "title": "Nuclear plant trip",
+  "describe": "the reactor trips at the evening peak and stays off",
+  "lowest_hz": 59.72835156721635,
+  "highest_hz": 60.226338292483845,
+  "worst_rocof": 0.9765735221888716,
+  "unserved_kwh": 16344.669716177918,
+  "backup_kwh": 50195.14743453379,
+  "deferred_kwh": 0.0,
+  "cut": {
+   "homes_01": {
+    "seconds": 6871.000000007465,
+    "why": "shed"
+   },
+   "homes_02": {
+    "seconds": 6901.000000007574,
+    "why": "shed"
+   },
+   "homes_03": {
+    "seconds": 6931.000000007683,
+    "why": "shed"
+   },
+   "homes_04": {
+    "seconds": 6961.000000007793,
+    "why": "shed"
+   },
+   "homes_05": {
+    "seconds": 6991.000000007902,
+    "why": "shed"
+   },
+   "homes_06": {
+    "seconds": 7019.000000008004,
+    "why": "shed"
+   },
+   "homes_07": {
+    "seconds": 7019.000000008004,
+    "why": "shed"
+   },
+   "homes_08": {
+    "seconds": 7019.000000008004,
+    "why": "shed"
+   },
+   "homes_09": {
+    "seconds": 6539.000000006257,
+    "why": "shed"
+   },
+   "homes_10": {
+    "seconds": 6539.000000006257,
+    "why": "shed"
+   },
+   "homes_11": {
+    "seconds": 6539.000000006257,
+    "why": "shed"
+   },
+   "homes_12": {
+    "seconds": 6539.000000006257,
+    "why": "shed"
+   },
+   "homes_13": {
+    "seconds": 6539.000000006257,
+    "why": "shed"
+   },
+   "homes_14": {
+    "seconds": 6539.000000006257,
+    "why": "shed"
+   },
+   "homes_15": {
+    "seconds": 6119.000000004729,
+    "why": "protection"
+   },
+   "homes_16": {
+    "seconds": 6089.00000000462,
+    "why": "protection"
+   },
+   "homes_17": {
+    "seconds": 6059.000000004511,
+    "why": "protection"
+   },
+   "homes_18": {
+    "seconds": 6029.000000004402,
+    "why": "protection"
+   },
+   "homes_19": {
+    "seconds": 5999.000000004293,
+    "why": "protection"
+   },
+   "homes_20": {
+    "seconds": 5971.000000004191,
+    "why": "shed"
+   },
+   "hospital": {
+    "seconds": 595.0000000000667,
+    "why": "protection"
+   },
+   "police": {
+    "seconds": 595.0000000000667,
+    "why": "protection"
+   },
+   "school": {
+    "seconds": 595.0000000000667,
+    "why": "protection"
+   },
+   "town_hall": {
+    "seconds": 595.0000000000667,
+    "why": "protection"
+   },
+   "mall": {
+    "seconds": 7199.000000008658,
+    "why": "shed"
+   },
+   "data_center": {
+    "seconds": 7200.000000008662,
+    "why": "protection"
+   }
+  },
+  "dc_paused_min": 0.0,
+  "dc_backup_min": 120.0,
+  "curtailed_kwh": 0.0,
+  "ramped_mw": 8.387739282280085,
+  "dumped_mwh": 0.0,
+  "nuclear_min": 0.0,
+  "nuclear_max": 33.44795960262704,
+  "breaks": {
+   "frequency_s": 0.0,
+   "flywheel_s": 0,
+   "battery_s": 0,
+   "blackout": false
+  },
+  "break_total": 0.0,
+  "decisions": 51
+ },
+ "decisions": [
+  "18:00:01 REACTOR TRIPPED: the armed scheme sent the data center to its own generators; storage holds the grid",
+  "18:00:01 shed mall (0.50 MW), the reactor is tripped",
+  "18:00:01 shed house tile 1 (0.25 MW), the reactor is tripped",
+  "18:00:01 shed house tile 2 (0.26 MW), the reactor is tripped",
+  "18:00:01 shed house tile 3 (0.31 MW), the reactor is tripped",
+  "18:00:01 shed house tile 4 (0.28 MW), the reactor is tripped",
+  "18:00:01 shed house tile 5 (0.27 MW), the reactor is tripped",
+  "18:00:01 shed house tile 6 (0.34 MW), the reactor is tripped",
+  "18:00:01 shed house tile 7 (0.32 MW), the reactor is tripped",
+  "18:00:01 shed house tile 8 (0.27 MW), the reactor is tripped",
+  "18:00:01 shed house tile 9 (0.37 MW), the reactor is tripped",
+  "... 38 more in the full log"
+ ]
+}

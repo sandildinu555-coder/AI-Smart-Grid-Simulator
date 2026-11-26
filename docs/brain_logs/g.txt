@@ -1,0 +1,4 @@
+00:00:00 plan: need 24.8-33.4 MW (peak 33.4 at 19:00), reactor 24.8-33.7 MW, battery to 80% by 19:00, 0 h below the reactor's 20.3 MW floor
+09:00:01 armed: if the reactor trips, protection sends the data center to its own generators in the same instant
+10:00:01 isolated school: +2.0 MW jump, 15.4x normal
+10:30:01 restored school after 30 min (0.14 MW, room 9.1 MW)

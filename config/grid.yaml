@@ -16,6 +16,8 @@ grid:
                                # flywheels answer the frequency within a second; 1 s Euler steps
                                # would be too coarse (and unstable) for that fast a loop
   load_damping: 1.0            # ASSUMPTION: D = 1: motors draw ~1 % less per 1 % lower frequency (typical 1-2)
+  rocof_window_s: 0.5          # ASSUMPTION: RoCoF is measured like a protection relay does, as the
+                               # frequency change over the last 0.5 s (relays use 100-500 ms windows)
   motor_inertia_h_s: 0.3       # ASSUMPTION: the town's motors (fans, pumps, compressors) add a little
                                # spinning mass of their own, on the grid's base (the reactor's rating).
                                # WHY it matters: it is all the physical inertia left after a reactor trip

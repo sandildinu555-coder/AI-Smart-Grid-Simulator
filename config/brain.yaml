@@ -97,6 +97,10 @@ controller:
     reserve_threshold_mw: 2.0     # ASSUMPTION: the reserve banks get a setpoint only for gaps bigger than this
     flywheel_restore_time_s: 300  # ASSUMPTION: when calm, bring each bank back to its 70 % over ~5 minutes...
     flywheel_restore_max_fraction: 0.2   # ...using at most 20 % of its rating
+    flywheel_rest_until_speed: 0.60   # ASSUMPTION: a bank that reached its 55 % low warning rests (gives
+                                      # nothing) until it is back above 60 %. WHY the gap: a bank hovering
+                                      # at exactly 55 % would switch on and off every second
+    flywheel_absorb_again_speed: 0.90 # ...and one that reached its 95 % warning absorbs again only below 90 %
     soc_restore_time_s: 1800      # ASSUMPTION: when calm, follow the planned state of charge over ~30 minutes
 
   # The SAFETY LIMITS come from config/grid.yaml (frequency safe band, flywheel speed band,

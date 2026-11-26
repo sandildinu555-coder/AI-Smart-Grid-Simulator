@@ -81,3 +81,24 @@ def test_unknown_areas_and_modes_are_refused():
         b.open("haunted_house")
     with pytest.raises(ValueError):
         b.set_data_center("turbo")
+
+
+def test_a_fault_draws_only_while_connected_and_is_nobodys_use():
+    b = Breakers(SHEET)
+    fault = {"school": 2_000.0}
+    flows = b.step(1.0, DEMAND, SOLAR, fault_kw=fault)
+    assert flows["school"] == 100.0 + 2_000.0                    # the meter sees the fault's draw
+    b.open("school")
+    for _ in range(600):
+        b.step(1.0, DEMAND, SOLAR, fault_kw=fault)
+    assert b.flows_kw["school"] == 0.0                           # isolated: the fault is dead
+    assert b.unserved_kwh["school"] == pytest.approx(100.0 * 600 / 3600)   # only the school's own use
+
+
+def test_the_data_center_returns_from_backup_with_training_already_paused():
+    b = Breakers(SHEET)
+    b.set_data_center(DC_BACKUP)
+    run(b, 60)
+    b.set_data_center(DC_PAUSED)
+    half = 20_000 * (1 - SHEET["data_center"]["training_share"])
+    assert run(b, 0.1)["data_center"] == pytest.approx(half)       # never a full-load return

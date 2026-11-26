@@ -1016,3 +1016,79 @@ The brain may only request; the equipment decides what is possible.
 - **The data center's pause is all-or-nothing** (its whole training share). A 0.6 MW gap pauses 11.5 MW of training: chunky, but it is deferred work, not lost power.
 - **The brain only sees each second.** Everything faster belongs to the machines' own controllers and the armed scheme.
 - **After a reactor trip the data center never comes back** within a scenario: with no reactor there is never enough room.
+
+## 2026-11-25 · Grid brain, stage 5: eight stress tests, second by second
+
+**Why:** the brain has to prove itself on real 2024 days and on the brief's events, and the safety limits must never break. Those limits:
+- frequency inside 59.5–60.5 Hz;
+- flywheels inside 50–100 % speed;
+- battery inside 10–90 % and within its rating;
+- no blackout.
+
+**What:**
+- **`scripts/run_brain_scenarios.py`:** the wiring. The REPLAY city drawn second by second, the equipment and the brain meet only here, and even here they only exchange `MeterReading`, `GridStatus` and `Command`.
+- **Outputs:** `docs/brain_report.md` (the scorecard), `docs/figures/brain/a-h.png` and `docs/brain_logs/a-h.txt` (every decision).
+- **Tests:** `tests/scripts/test_run_brain_scenarios.py`.
+
+**The scenarios (ASSUMPTIONs in the script):**
+- **Days chosen from the 2024 data:**
+
+  | Day | Why |
+  | --- | --- |
+  | 20 Aug | the 2024 peak |
+  | 16 Jan | the freeze |
+  | 21 Aug | the hottest hour |
+  | 3 Apr | the sunniest noon |
+- **Normal days** run 24 hours; **event scenarios** run 3 hours, starting 1 hour before the event.
+- **Meter noise:** ±1 % of smooth noise on every meter, wandering over ~30 s.
+- **The events:**
+  - **Faults:** a house tile +5 MW (the brief), the hospital +3 MW and the school +2 MW, each repaired by the crew 30 minutes later.
+  - **Data center:** drops to 10 % at 15:00, comes back at 16:00 over 10 minutes.
+  - **Cloud:** rooftop solar −80 % in 60 s at 12:30, back 15 minutes later.
+  - **Reactor trip:** at 18:00, with no restart.
+- **Starting state:** the battery starts at the plan's state of charge for that hour; the flywheels start at 70 %.
+
+**What the full runs taught the code (all fixed before the final run):**
+- **A fault is nobody's use.** The first runs counted the fault's own current as "energy not delivered", so the school looked like it lost 474 kWh. A fault now travels apart from demand: it draws power only while its breaker is closed.
+- **No restores after a reactor trip.** With storage draining, every restore was borrowed time, and the log showed restore → shed → restore churn. Now the brain only rotates: one tile back on, one off.
+- **Recharging the flywheels never sheds people.** The recharge counted toward the deficit, and a data center that had just come back was cut again one second later. The deficit now uses only the town's own load.
+- **A data center returns already paused.** It pauses its jobs while still on its own generators, then reconnects at half load. The model used to bring it back at full load first.
+- **Restores happen strictly by importance:** homes, then the mall, then the data center. A less important area never jumps the queue.
+- **The log records episodes, not wobbles.** Curtailment and steam bypass get one line at the start and one at the end, with duration, peak and energy. Before, the meter noise gave 343 lines on the winter day.
+- **RoCoF is measured over 0.5 s, like a relay.** The single 5 ms physics step at a trip read −10 Hz/s, which no relay would see.
+- **A tripped reactor has no setpoint.** The figure used to show the brain's last request after the trip.
+- **The reserve flywheel banks step in when the lead bank is spent.** After the battery emptied in the trip scenario, the lead bank drained to its floor. The reserves only joined for gaps over 2 MW, so the frequency sat at 59.80 Hz for an hour: their own droop was holding it at the edge of their deadband. Now a spent lead bank hands even the small corrections to the reserves.
+- **One flywheel never refills another.** When calm, banks below 70 % ask to be recharged. After a trip, the only "supplier" was another flywheel bank, which discharged 3.4 MW just to refill the others, turning stored energy into losses. Recharging now comes only from the reactor or the battery, so never after a trip.
+- **The flywheel edges have hysteresis.** A bank that reaches its 55 % low warning rests until it is back above 60 %; one that reaches 95 % absorbs again only below 90 % (`brain.yaml`). Without the gap, a bank hovering at 55 % switched between "use me" and "don't" every second, and the frequency dipped each time.
+- **The final switch-off is logged once,** when it actually opens something. It used to repeat every few seconds.
+
+**Results** (`docs/brain_report.md`; RoCoF over 0.5 s):
+
+| Scenario | Lowest Hz | Highest Hz | Worst RoCoF | Not delivered | Who was cut | Curtailed | Safety breaks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| a) normal summer day | 59.96 | 60.03 | −0.04 | 0 | nobody | 0 | **0** |
+| b) normal winter day | 59.97 | 60.03 | −0.05 | 0 | nobody | 5.6 MWh | **0** |
+| c) house tile 7 fault | 59.77 | 60.22 | +0.66 | 243 kWh | tile 7, isolated 30 min | 0 | **0** |
+| d) data center to 10 % | 59.92 | 60.44 | +0.89 | 0 | nobody | 6.8 MWh | **0** |
+| e) cloud | 59.96 | 60.15 | +0.27 | 0 | nobody | 7.4 MWh | **0** |
+| f) hospital fault | 59.81 | 60.17 | +0.43 | 1 kWh | hospital, isolated 30 min (10 s dark, then its generators) | 0 | **0** |
+| g) school fault | 59.86 | 60.10 | +0.26 | 76 kWh | school, isolated 30 min | 0 | **0** |
+| h) reactor trip | 59.73 | 60.23 | +0.98 | 16.3 MWh | data center on its generators; mall and every house tile, rotated | 0 | **0** |
+
+**Findings:**
+- **0 safety-limit breaks in all eight.** The worst frequency was 59.73 Hz (the reactor trip) and the highest 60.44 Hz (the data center drop), both inside 59.5–60.5 Hz.
+- **Faults cost only their own area.** Each was isolated within 1 s of the jump and reconnected the second the crew's report arrived. The hospital was dark for exactly its generators' 10 s start.
+- **The 23 MW surplus was absorbed** by the turbine's governor, the flywheels, the battery and steam bypass, with rooftop solar curtailed. The peak stayed at 60.44 Hz.
+- **A cloud is not a fault.** All 20 tiles rose together and nothing was isolated. The brain simply released the curtailment it was already doing.
+- **Surplus days waste solar:** 5.6 MWh on the freeze day, 7.4 MWh in three hours of the sunny April day, while the reactor sits at its 20.3 MW floor and the 3 MWh battery is full. That waste is the headline experiment's target: shifting data center training into those hours.
+- **A reactor trip is survivable but costly: 16.3 MWh not delivered in two hours.**
+  - The armed scheme took the data center off in the same instant.
+  - The 3 MW battery carried about 14 tiles' worth for 35 minutes, rotated every 15.
+  - Then only the never-shed buildings stayed on, carried by the flywheels for 75 minutes, before an orderly switch-off to their own generators.
+  - A bigger battery would stretch every one of those stages.
+
+**Flags:**
+- **One noise seed per scenario,** and one fault size each.
+- **A fault is modelled as an extra load,** not a short circuit (real protection clears a short in cycles).
+- **No network inside the town:** one bus, no line limits or voltage.
+- **The brain decides once a second;** everything faster is the machines' own control.

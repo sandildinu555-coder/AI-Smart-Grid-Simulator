@@ -1,0 +1,38 @@
+{
+ "card": {
+  "key": "f",
+  "title": "Fault inside the hospital",
+  "describe": "+3 MW at the evening peak; the crew fixes it 30 min later",
+  "lowest_hz": 59.807691292427656,
+  "highest_hz": 60.16551907557257,
+  "worst_rocof": 0.433693189461081,
+  "unserved_kwh": 1.163687711305193,
+  "backup_kwh": 208.9409279493987,
+  "deferred_kwh": 0.0,
+  "cut": {
+   "hospital": {
+    "seconds": 1799.9999999994584,
+    "why": "isolate"
+   }
+  },
+  "dc_paused_min": 0.0,
+  "dc_backup_min": 0.0,
+  "curtailed_kwh": 0.0,
+  "ramped_mw": 24.835269817435325,
+  "dumped_mwh": 0.00045168336114662793,
+  "nuclear_min": 30.233235071503792,
+  "nuclear_max": 34.78106157468106,
+  "breaks": {
+   "frequency_s": 0.0,
+   "flywheel_s": 0,
+   "battery_s": 0,
+   "blackout": false
+  },
+  "break_total": 0.0,
+  "decisions": 4
+ },
+ "decisions": [
+  "18:00:01 isolated hospital: +3.0 MW jump, 8.5x normal (it runs on its backup generators in 10 s)",
+  "18:30:01 restored hospital after 30 min (0.40 MW, room 9.1 MW)"
+ ]
+}

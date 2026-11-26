@@ -9,10 +9,10 @@ A SimCity-style app of **Dream City**, a simulated suburb of Houston, Texas. An 
 ## The city
 
 - 2,000 houses with rooftop solar, shown as 20 tiles (each tile = 100 homes)
-- Small modular nuclear reactor (SMR) for 24/7 baseload
+- Small modular nuclear reactor (SMR) for 24/7 baseload: 40.6 MW (sized by `scripts/size_grid.py`); 56.3 MW needed before LIVE 2026
 - AI data center that grows in steps (10 → 15 → 20 MW in 2022–2024, then 25 and 30 MW); its power is a physics formula of the temperature
 - Hospital, police, school, town hall, shopping mall
-- Flywheel (seconds), small battery (minutes), plus nuclear ramp-up (slow)
+- Flywheels (seconds: 24 MW in 3 banks), a small battery (minutes: 3 MW / 3 MWh), plus nuclear ramp-up (slow)
 
 ## The brain: two jobs
 
@@ -21,9 +21,17 @@ A SimCity-style app of **Dream City**, a simulated suburb of Houston, Texas. An 
 
 ## Emergency response
 
-1. Isolate the faulty part.
-2. Cover the gap with flywheel, then battery.
-3. Shed low-priority load if needed. Tier 1 is never cut (hospital, police). Tier 2: homes, school, town hall. Tier 3: mall. Data center training jobs can be delayed.
+These rules are built into `grid_brain/control_algorithm.py` (stage 4).
+
+1. Isolate the faulty part, even a protected building; it then runs on its own generators.
+2. Cover the gap: flywheels (seconds), then the battery (minutes), then the reactor ramping up.
+3. If that isn't enough, cut in this order:
+   - the data center first: pause its training jobs, then send it to its own generators;
+   - then the mall;
+   - then house tiles one at a time, rotating every 15 minutes.
+4. Never cut the hospital, police or town hall. The school is cut only if it is itself the fault.
+5. Last resort: only those four buildings stay on.
+6. While the reactor runs, a scheme stays armed: if it trips, the data center moves to its own generators in the same instant.
 
 ## Data
 
@@ -58,7 +66,13 @@ Concept and math first, then build together with every block explained, then an 
 
 1. Learn the Virtual City Engine build from docs/walkthrough.md, step by step, answering its questions and redoing its drills (season_for, normalize_size_factors, the training windows, MAE/RMSE, the baseline).
 2. Hand calculations: RoCoF, sun elevation, flywheel energy fraction, city sizing.
-3. Build the grid brain in src/smart_grid/grid_brain/ and test it inside the engine.
+3. The grid brain is built: stages 1–5 on branch `feature/grid-brain`. Learn it from:
+   - `docs/forecast_report.md`, `docs/brain_report.md` and `docs/decisions.md` (the five stage entries);
+   - `docs/learning_log.md`.
+4. Next for the brain:
+   - ML anomaly detection for the sneaky events (cyber attacks, fake meters);
+   - showing the brain in the app;
+   - the headline experiment: shift data center training into the sunny hours that are curtailed today.
 
 ## Full brief for Claude Code
 
@@ -88,14 +102,19 @@ Why flywheel plus small battery instead of a big battery: big batteries are expe
 | Location | Houston, Texas (29.76° N, 95.37° W), US Central time |
 | Grid frequency | 60 Hz nominal |
 | Houses | 2,000, each with 6 kW rooftop solar; drawn as 20 tiles of 100 homes |
-| Nuclear | One small modular reactor (SMR), runs near full output 24/7, ramps slowly |
+| Nuclear | One small modular reactor (SMR): **40.6 MW** rated, which is the 2024 peak with zero solar × 1.15 (`scripts/size_grid.py`). Never below 50 %, ramps 5 %/min, quick 10 % steps, steam bypass for fast cuts. LIVE 2026 needs 56.3 MW |
 | Data center | Servers (IT): 10 MW in 2022, 15 MW in 2023, 20 MW in 2024, 25 MW in 2025, 30 MW in 2026 (`config/city.yaml` data_center:). Power = IT + cooling + overheads, a formula of the temperature |
-| Critical loads | Hospital, police |
-| Other loads | School, town hall, shopping mall |
-| Storage | Flywheel (seconds) and small battery (minutes) |
+| Critical loads | Hospital, police, town hall: backup generators, never shed |
+| Other loads | School (never shed unless it is the fault), shopping mall |
+| Storage | Flywheels: **24 MW** in 3 banks (lead 4 MW, two reserves of 10 MW), speed 50–100 %, normal 70 %. Battery: **3 MW / 3 MWh**, sized from the 2024 forecast errors. Every datasheet number is in `config/grid.yaml` |
 | Data | Three real years, 2022-2024 (Dream City dataset), plus generated years |
 
-Load priority when shedding: Tier 1 never cut (hospital, police). Tier 2: homes, school, town hall. Tier 3: mall. Data center training jobs can be delayed but not cancelled; inference (live requests) cannot be delayed.
+Load priority when shedding:
+1. The data center (flexible): pause its training jobs (deferred, never cancelled; inference never pauses), then send it to its own generators.
+2. The mall.
+3. House tiles, one at a time, rotating.
+
+The hospital, police, town hall and school are never shed (the school only if it is the fault).
 
 ## The math
 
@@ -182,6 +201,18 @@ The app runs Dream City end to end: `python app.py`. The full folder map and the
 commands are in README.md; how every part was built, in what order to read the
 files, and questions to test understanding are in docs/walkthrough.md.
 
+The grid brain (Sandil's project) runs outside the app for now, in five stages:
+
+| Stage | Command | Output |
+| --- | --- | --- |
+| 1 | `python scripts/export_meter_log.py` | `data_for_brain/`: the brain's only data |
+| 2 | `python scripts/train_forecaster.py` | Algorithm 1, the nuclear-need forecast, and `docs/forecast_report.md` |
+| 3 | `python scripts/size_grid.py` | the equipment sizes |
+| 4 | — | Algorithm 2, `grid_brain/control_algorithm.py` |
+| 5 | `python scripts/run_brain_scenarios.py` | eight stress tests and `docs/brain_report.md` |
+
+THE BIG RULE: the city is a black box to the brain. Rule 6 below says how the code enforces it.
+
 ### Architecture rules
 
 1. The simulation engine never imports Pygame. Pygame only draws whatever state the engine returns. This keeps the brain testable and lets a web front end replace Pygame later.
@@ -189,24 +220,37 @@ files, and questions to test understanding are in docs/walkthrough.md.
 3. Real code lives in a package; notebooks are only for exploring.
 4. Every physics and ML module has tests.
 5. Generated data and trained model files are not committed to git.
+6. The grid brain sees only what a real power company sees.
+   - `src/smart_grid/grid_brain/` imports nothing from the project except `smart_grid.core.grid_interface`.
+   - It reads only `data_for_brain/`, `config/brain.yaml` and `config/grid.yaml` (its own equipment's datasheets).
+   - It talks to the world only through `MeterReading`, `GridStatus` and `Command`.
+   - The world (`virtual_city_engine/`, `grid_assets/`) never imports the brain either; `scripts/run_brain_scenarios.py` wires them.
+   - `tests/grid_brain/test_boundary.py` fails if any of this is broken.
 
 ### Folder layout
 
 ```
 Smart Grid Simulator/
 ├── app.py                      # entry point: python app.py
-├── config/                     # city.yaml (Houston site + layout), solar.yaml, dataset.yaml
-├── scripts/                    # build_dataset, validate_dataset, train_demand, train_weather
+├── config/                     # city.yaml (Houston site + layout), solar.yaml, dataset.yaml,
+│                               # brain.yaml (the brain's rules), grid.yaml (equipment datasheets)
+├── scripts/                    # build_dataset, validate_dataset, train_demand, train_weather,
+│                               # export_meter_log, train_forecaster, size_grid, run_brain_scenarios
 ├── src/smart_grid/
-│   ├── core/                   # site, clock, astronomy, sky, conditions, clouds, city, network
+│   ├── core/                   # site, clock, astronomy, sky, conditions, clouds, city, network, grid_interface
 │   ├── solar/                  # rooftop_solar.py
-│   ├── virtual_city_engine/    # house_tiles, demand_model, engine, weather_generator, weather_lstm, weather_statistics
-│   └── grid_brain/             # the brain (built later)
+│   ├── virtual_city_engine/    # house_tiles, demand_model, engine, weather_generator, weather_lstm,
+│   │                           # weather_statistics, weather_service, modes, data_center
+│   ├── grid_assets/            # the equipment (world side): nuclear_plant, battery, flywheels,
+│   │                           # grid_frequency, breakers, grid, world
+│   └── grid_brain/             # the brain: brain_data, nuclear_forecast, control_algorithm
 ├── ui/                         # Pygame: camera and every drawing file
 ├── tests/                      # mirrors src/, ui/ and scripts/
 ├── data_for_city/              # data card + figures (raw/, processed/ are git-ignored)
+├── data_for_brain/             # the brain's data, exported from the city (git-ignored)
 ├── models/                     # trained models (git-ignored)
-├── docs/                       # decisions.md, learning_log.md, walkthrough.md
+├── docs/                       # decisions.md, learning_log.md, walkthrough.md, forecast_report.md,
+│                               # brain_report.md, brain_logs/
 └── CLAUDE.md
 ```
 

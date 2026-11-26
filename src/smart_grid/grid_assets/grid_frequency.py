@@ -35,6 +35,8 @@ World side: the grid brain never imports this file.
 
 from __future__ import annotations
 
+from collections import deque
+
 
 def swing_step(df_hz: float, p_mw: float, h_s: float, dt: float, base_mw: float, damping: float,
                f0: float = 60.0) -> tuple[float, float]:
@@ -67,10 +69,17 @@ class GridFrequency:
         self.shedding_below = float(bands["load_shedding_below"])
         self.trip_band = tuple(float(x) for x in bands["trip_band"])
         self.df_hz = 0.0
-        self.rocof_hz_s = 0.0
+        self.rocof_hz_s = 0.0                   # this physics step's slope (Hz/s)
+        # RoCoF as a protection relay measures it: the change over the last window_s.
+        # WHY: one 5 ms physics step right at a trip can be steep for an instant; a relay
+        # (and the grid's equipment) responds to the slope over a few hundred ms.
+        self.window_s = float(grid_sheet.get("rocof_window_s", 0.5))
+        self._clock = 0.0
+        self._window = deque([(0.0, self.f0)])
+        self.rocof_window_hz_s = 0.0
         # Records for the scorecard.
         self.lowest_hz = self.highest_hz = self.f0
-        self.worst_rocof_hz_s = 0.0
+        self.worst_rocof_hz_s = 0.0             # the worst windowed RoCoF (what a relay would see)
         self.unsafe_s = 0.0                     # time spent outside the safe band (a safety break)
 
     @property
@@ -86,8 +95,15 @@ class GridFrequency:
         self.df_hz, self.rocof_hz_s = swing_step(self.df_hz, p_mw, h_s, dt, self.base_mw, self.damping, self.f0)
         hz = self.hz
         self.lowest_hz, self.highest_hz = min(self.lowest_hz, hz), max(self.highest_hz, hz)
-        if abs(self.rocof_hz_s) > abs(self.worst_rocof_hz_s):
-            self.worst_rocof_hz_s = self.rocof_hz_s
+        self._clock += dt
+        self._window.append((self._clock, hz))
+        while len(self._window) > 1 and self._window[1][0] <= self._clock - self.window_s:
+            self._window.popleft()                       # keep exactly the last window_s of history
+        start, start_hz = self._window[0]
+        if self._clock - start >= self.window_s - 1e-9:
+            self.rocof_window_hz_s = (hz - start_hz) / (self._clock - start)
+            if abs(self.rocof_window_hz_s) > abs(self.worst_rocof_hz_s):
+                self.worst_rocof_hz_s = self.rocof_window_hz_s
         if not self.safe_band[0] <= hz <= self.safe_band[1]:
             self.unsafe_s += dt
         return hz

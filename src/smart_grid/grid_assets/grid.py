@@ -114,9 +114,10 @@ class GridEquipment:
     # One physics sub-step
     # ═══════════════════════════════════════════════════════════════════
 
-    def substep(self, demand_kw: dict, solar_kw: dict) -> float:
+    def substep(self, demand_kw: dict, solar_kw: dict, fault_kw: dict | None = None) -> float:
         """Advance one physics step. demand_kw: each area's gross use; solar_kw:
-        each house tile's rooftop solar (kW). Returns the frequency (Hz)."""
+        each house tile's rooftop solar; fault_kw: a fault's draw, live only while
+        its area is connected (kW). Returns the frequency (Hz)."""
         dt = self.dt
         # ═══ 1. CURTAIL: switch off rooftop solar evenly over the tiles ═══
         available = sum(solar_kw.values())
@@ -125,7 +126,7 @@ class GridEquipment:
         solar_after = {area: kw * keep for area, kw in solar_kw.items()}
 
         # ═══ 2. BREAKERS: what each connected area draws, net of its own solar ═══
-        flows = self.breakers.step(dt, demand_kw, solar_after, grid_up=not self.blackout)
+        flows = self.breakers.step(dt, demand_kw, solar_after, grid_up=not self.blackout, fault_kw=fault_kw)
         connected_tiles = [a for a in solar_kw if self.breakers.closed.get(a, False)]
         self.curtailed_kw = sum(solar_kw[a] - solar_after[a] for a in connected_tiles) if not self.blackout else 0.0
         self.curtailed_kwh += self.curtailed_kw * dt / 3600.0
@@ -191,7 +192,7 @@ class GridEquipment:
                                      energy_mwh=b.energy_mwh, rated_mw=b.rated_mw, warning=b.warning)
                       for b in self.flywheels)
         return GridStatus(
-            time_utc=time_utc, frequency_hz=self.frequency.hz, rocof_hz_s=self.frequency.rocof_hz_s,
+            time_utc=time_utc, frequency_hz=self.frequency.hz, rocof_hz_s=self.frequency.rocof_window_hz_s,
             nuclear_mw=plant.output_mw, nuclear_setpoint_mw=plant.setpoint_mw, nuclear_reactor_mw=plant.reactor_mw,
             nuclear_bypass_mw=plant.bypass_mw + plant.governor_mw, nuclear_tripped=plant.tripped,
             battery_mw=self.battery.output_mw, battery_soc=self.battery.soc, flywheels=banks,

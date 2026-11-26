@@ -1,0 +1,5 @@
+00:00:00 plan: need 15.1-25.8 MW (peak 25.8 at 19:00), reactor 20.3-26.1 MW, battery to 80% by 19:00, 8 h below the reactor's 20.3 MW floor
+11:30:01 armed: if the reactor trips, protection sends the data center to its own generators in the same instant
+11:30:01 curtailing rooftop solar: 1.9 MW (battery charging, reactor at its 20.3 MW floor)
+12:31:26 curtailing rooftop solar ended after 60 min (peak 4.6 MW, 2.15 MWh)
+12:46:57 curtailing rooftop solar: 0.2 MW (battery charging, reactor at its 20.3 MW floor)

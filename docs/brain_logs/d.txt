@@ -1,0 +1,6 @@
+00:00:00 plan: need 23.4-32.4 MW (peak 32.4 at 19:00), reactor 23.4-32.7 MW, battery to 80% by 19:00, 0 h below the reactor's 20.3 MW floor
+14:00:01 armed: if the reactor trips, protection sends the data center to its own generators in the same instant
+15:00:01 curtailing rooftop solar: 7.0 MW (battery charging, reactor at its 20.3 MW floor)
+15:00:01 steam bypass below the reactor's floor: 9.8 MW (no rooftop solar left to curtail)
+16:04:18 steam bypass below the reactor's floor ended after 63 min (peak 9.8 MW, 6.93 MWh)
+16:06:42 curtailing rooftop solar ended after 66 min (peak 7.0 MW, 6.82 MWh)

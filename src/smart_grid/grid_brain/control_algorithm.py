@@ -54,6 +54,15 @@ def clamp(value: float, low: float, high: float) -> float:
     return min(max(value, low), high)
 
 
+def load_brain_files(config: dict) -> dict:
+    """Everything the brain reads from data_for_brain/ and models/: its meter log,
+    its weather forecasts, its area meters and its saved forecaster (Algorithm 1)."""
+    from smart_grid.grid_brain.brain_data import load_area_meters, load_meter_log, load_weather_forecast
+    from smart_grid.grid_brain.nuclear_forecast import load_forecaster
+    return {"log": load_meter_log(config), "forecast": load_weather_forecast(config),
+            "areas": load_area_meters(config), "model": load_forecaster()}
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # LOOP A's OUTPUT: the day plan
 # ═══════════════════════════════════════════════════════════════════════════
@@ -126,9 +135,10 @@ class GridBrain:
                  the saved forecaster on data_for_brain/ (Algorithm 1)
     normal_fn    normal_fn(issue_utc) -> area -> 24 normal levels (kW); default:
                  the median of each local hour over the last 28 days of area meters
+    data         its data files, already loaded (load_brain_files()), to share between brains
     """
 
-    def __init__(self, config: dict, datasheets: dict, forecast_fn=None, normal_fn=None):
+    def __init__(self, config: dict, datasheets: dict, forecast_fn=None, normal_fn=None, data: dict | None = None):
         c = config["controller"]
         self.zone = config["site"]["timezone"]
         self.brain_config = config
@@ -160,7 +170,7 @@ class GridBrain:
 
         self.forecast_fn = forecast_fn or self._forecast_from_data
         self.normal_fn = normal_fn or self._normals_from_data
-        self._data = None                      # the brain's data files, loaded on first use
+        self._data = data                      # the brain's data files (loaded on first use if not given)
 
         # Memory between seconds.
         self.plan: DayPlan | None = None
@@ -174,8 +184,11 @@ class GridBrain:
         self.alarm_since = None                # when the frequency left the alarm band (low side)
         self.calm_since = None                 # since when the frequency sits in its normal band
         self.last_t = None
-        self.curtail_logged = 0.0
-        self.dumping = False
+        self.resting = set()                   # flywheel banks resting after their low warning
+        self.topped = set()                    # flywheel banks that reached their high warning
+        self.switched_off = False              # the final last-resort switch-off has happened
+        self.curtail_episode = None            # an ongoing curtailment episode (for the log)
+        self.steam_episode = None              # an ongoing steam-bypass episode (for the log)
         self.last_resort = False
         self.tripped_seen = False
         self.log: list[str] = []
@@ -245,11 +258,7 @@ class GridBrain:
 
     def _load_data(self):
         if self._data is None:
-            from smart_grid.grid_brain.brain_data import load_area_meters, load_meter_log, load_weather_forecast
-            from smart_grid.grid_brain.nuclear_forecast import load_forecaster
-            config = self.brain_config
-            self._data = {"log": load_meter_log(config), "forecast": load_weather_forecast(config),
-                          "areas": load_area_meters(config), "model": load_forecaster()}
+            self._data = load_brain_files(self.brain_config)
         return self._data
 
     def _plan_if_new_day(self, t):
@@ -328,10 +337,25 @@ class GridBrain:
 
     def _rooms(self, m: Measured) -> Rooms:
         """What each machine may still do. WHY stay off the edges: the brain
-        aims inside the limits, so the machines' own hard limits never have to bite."""
+        aims inside the limits, so the machines' own hard limits never have to bite.
+        A flywheel bank that reached its low warning (55 %) RESTS until it is back
+        above flywheel_rest_until_speed (60 %); one that reached its warning (95 %)
+        absorbs again only below 90 %. WHY: without that gap a bank hovering at an
+        edge flips between "use me" and "don't" every second, and the grid shudders."""
         tiny = 1e-3
-        bank_out = {b.name: (b.rated_mw if b.speed > self.speed_warn_low else 0.0) for b in m.banks}
-        bank_in = {b.name: (b.rated_mw if b.speed < self.speed_warn else 0.0) for b in m.banks}
+        d = self.c["dispatcher"]
+        bank_out, bank_in = {}, {}
+        for b in m.banks:
+            if b.speed <= self.speed_warn_low:
+                self.resting.add(b.name)
+            elif b.speed >= float(d["flywheel_rest_until_speed"]):
+                self.resting.discard(b.name)
+            if b.speed >= self.speed_warn:
+                self.topped.add(b.name)
+            elif b.speed <= float(d["flywheel_absorb_again_speed"]):
+                self.topped.discard(b.name)
+            bank_out[b.name] = 0.0 if b.name in self.resting else b.rated_mw
+            bank_in[b.name] = 0.0 if b.name in self.topped else b.rated_mw
         return Rooms(battery_out=self.bat_power if m.soc > self.soc_min + tiny else 0.0,
                      battery_in=self.bat_power if m.soc < self.soc_max - tiny else 0.0,
                      bank_out=bank_out, bank_in=bank_in, nuclear_max=0.0 if m.tripped else self.rated)
@@ -413,7 +437,9 @@ class GridBrain:
             energy_normal = b.energy_mwh * (self.speed_normal / b.speed) ** 2 if b.speed > 0 else 0.0
             push = (energy_normal - b.energy_mwh) * 3600.0 / float(d["flywheel_restore_time_s"])   # MW, + = needs charge
             limit = float(d["flywheel_restore_max_fraction"]) * b.rated_mw
-            restore[b.name] = clamp(push, -limit, limit) if calm else 0.0
+            # WHY not after a trip: only the reactor or the battery may refill a flywheel;
+            # one flywheel refilling another just turns stored energy into losses.
+            restore[b.name] = clamp(push, -limit, limit) if calm and not m.tripped else 0.0
 
         # The battery's slow way to its planned state of charge (only when calm).
         if calm:
@@ -446,18 +472,21 @@ class GridBrain:
             extra = max(self.nuc_min + battery_at_floor - need, 0.0)
             curtail = min(extra, m.solar_fed + m.curtailed)
             reactor = self.nuc_min - (extra - curtail)
-        # A DEFICIT: more than the reactor and the battery could EVER give together
-        # (the reactor's rating, or nothing at all once it has tripped).
-        deficit = max(0.0, need_base - rooms.nuclear_max - rooms.battery_out)
+        # A DEFICIT: the town's own load is more than the reactor and the battery could
+        # EVER give together (the reactor's rating, or nothing at all once it has tripped).
+        # WHY not need_base: the flywheels' recharge can wait; it must never shed people.
+        deficit = max(0.0, (m.net_load - m.curtailed) - rooms.nuclear_max - rooms.battery_out)
         reactor = clamp(reactor, self.nuc_lowest, self.rated)
 
         # FLYWHEELS: whatever the reactor and the battery aren't covering this second.
         net_next = m.net_load + (curtail - m.curtailed)          # curtailing more raises the net load
         gap = net_next - m.nuclear - battery + sum(restore.values())
         setpoints, left = {}, gap
+        lead = next((b for b in m.banks if b.role == "lead"), None)
+        lead_room = 0.0 if lead is None else (rooms.bank_out[lead.name] if gap > 0 else rooms.bank_in[lead.name])
         for b in sorted(m.banks, key=lambda b: b.role != "lead"):    # the lead bank first
-            if b.role != "lead" and abs(left) < float(d["reserve_threshold_mw"]):
-                share = 0.0                                          # reserves: big events only
+            if b.role != "lead" and abs(left) < float(d["reserve_threshold_mw"]) and lead_room > 0:
+                share = 0.0              # reserves: big events only, or when the lead bank is spent
             else:
                 share = clamp(left, -rooms.bank_in[b.name], rooms.bank_out[b.name])
             left -= share
@@ -560,23 +589,35 @@ class GridBrain:
                 self.note(t, "last resort", f"LAST RESORT: only the hospital, police, town hall and school stay on "
                                             f"({needed:.1f} MW still short, {why})")
             return
+        opened = []
         for area in sorted(self.never_shed):
             if status.breakers_closed.get(area, False) and area not in out["open"]:
                 out["open"].append(area)
                 self.cut[area] = Cut(pd.Timestamp(t), "last resort", 0.0)
-        self.last_switch = t
-        self.note(t, "last resort", "LAST RESORT: storage is empty with the reactor tripped: the grid is switched off "
-                                    "in order; the hospital, police and town hall run on their own generators")
+                opened.append(area)
+        if opened and not self.switched_off:              # log the switch-off once, when it happens
+            self.switched_off = True
+            self.last_switch = t
+            self.note(t, "last resort", "LAST RESORT: storage is empty with the reactor tripped: the grid is switched "
+                                        "off in order; the hospital, police and town hall run on their own generators")
 
     # ------------------------------------------------------------------ STEP 5
 
     def _restore(self, t, m: Measured, rooms: Rooms, bal: dict, meters, status, out):
-        """RESTORE: when calm, reconnect ONE area (30 s apart), the most important
-        first, only if the battery plus what the reactor can add within the
-        window can carry its expected load (x margin). Rotation: a house tile
-        off for rotation_minutes swaps with the next one in line."""
+        """RESTORE: when calm, reconnect ONE area (30 s apart), strictly the most
+        important first (a less important area never jumps the queue), only if
+        the battery plus what the reactor can add within the window can carry its
+        expected load (x margin). The data center comes back last, half at a time.
+        After a reactor trip nothing is restored: storage is draining, so the
+        brain only ROTATES (a house tile off for rotation_minutes swaps with the
+        next one in line), sharing the outage fairly."""
         r = self.c["restore"]
         if not bal["calm"] or self._seconds_since(t, self.last_switch) < float(r["gap_seconds"]):
+            return
+        if m.tripped:
+            # WHY no restores after a trip: the only supply left is storage that is
+            # draining, so any "room" is borrowed time. Only rotate (one on, one off).
+            self._rotate(t, meters, status, out)
             return
         reactor_room = 0.0 if m.tripped else min(self.rated - m.nuclear,
                                                  self.nuc_step + self.nuc_ramp_s * float(r["reactor_window_s"]))
@@ -593,7 +634,10 @@ class GridBrain:
                  + sorted((a for a in self.cut if self.cut[a].why == "shed" and a.startswith("homes_")),
                           key=lambda a: self.cut[a].since)
                  + [a for a in self.cut if self.cut[a].why == "shed" and not a.startswith("homes_")])
-        for area in order:
+        if order:
+            # WHY strictly in order: "the most important first" means a less important
+            # area never jumps the queue, even when it would fit and the first one doesn't yet.
+            area = order[0]
             if expected(area) <= room:
                 cut = self.cut.pop(area)
                 out["close"].append(area)
@@ -605,6 +649,8 @@ class GridBrain:
                 if cut.why == "last resort":
                     self.last_resort = False
                 return
+            self._rotate(t, meters, status, out)        # nobody fits yet: at least share the outage
+            return
         # The data center comes back last, half at a time (paused first, then all of it).
         if self.dc_cut is not None and status.data_center_mode in (DC_BACKUP, DC_PAUSED):
             dc_mw = self.dc_cut[2] / 1000.0
@@ -666,22 +712,34 @@ class GridBrain:
                        arm_on_reactor_trip=out["arm"])
 
     def _log_balance(self, m: Measured, bal: dict, reactor: float, status):
-        """Log curtailment and steam dumping when they start, change a lot, or stop."""
+        """Curtailment and steam bypass are logged as EPISODES: one line when one
+        starts, one when it has been over for a minute (with its length, peak and
+        energy). WHY: the meters' noise makes the amount wobble every second, and a
+        log line per wobble buries the decisions that matter."""
         t = self.last_t
-        curtail = bal["curtail"]
-        if curtail > 0.05 and abs(curtail - self.curtail_logged) > 0.5:
-            self.note(t, "curtail", f"curtail rooftop solar: {curtail:.1f} MW (battery "
-                                    f"{'full' if m.soc >= self.soc_max - 1e-3 else 'charging'}, reactor at its "
-                                    f"{self.nuc_min:.1f} MW floor)", mw=curtail)
-            self.curtail_logged = curtail
-        elif curtail <= 0.05 and self.curtail_logged > 0.05:
-            self.note(t, "curtail", "curtailment ended")
-            self.curtail_logged = 0.0
-        dump = 0.0 if m.tripped else self.nuc_min - reactor
-        if dump > 0.5 and not self.dumping:               # hysteresis: start above 0.5 MW, stop below 0.1 MW
-            self.dumping = True
-            self.note(t, "steam dump", f"steam bypass: reactor held at its {self.nuc_min:.1f} MW floor, output "
-                                       f"{reactor:.1f} MW (no rooftop solar left to curtail)", mw=dump)
-        elif dump < 0.1 and self.dumping:
-            self.dumping = False
-            self.note(t, "steam dump", "steam bypass ended")
+        start_why = (f"battery {'full' if m.soc >= self.soc_max - 1e-3 else 'charging'}, reactor at its "
+                     f"{self.nuc_min:.1f} MW floor")
+        self.curtail_episode = self._episode(t, "curtail", bal["curtail"], self.curtail_episode, 0.05,
+                                             "curtailing rooftop solar", start_why)
+        dump = 0.0 if m.tripped else max(self.nuc_min - reactor, 0.0)
+        self.steam_episode = self._episode(t, "steam dump", dump, self.steam_episode, 0.5,
+                                           "steam bypass below the reactor's floor", "no rooftop solar left to curtail")
+
+    def _episode(self, t, action: str, mw: float, episode, start_above: float, what: str, why: str):
+        """Track one kind of episode (start above `start_above` MW, end after 60 s at ~0)."""
+        dt = 1.0
+        if mw > start_above or (episode is not None and mw > 0.05):
+            if episode is None:
+                episode = {"start": t, "peak": 0.0, "mwh": 0.0, "quiet_since": None}
+                self.note(t, action, f"{what}: {mw:.1f} MW ({why})", mw=mw)
+            episode["peak"] = max(episode["peak"], mw)
+            episode["mwh"] += mw * dt / 3600.0
+            episode["quiet_since"] = None
+        elif episode is not None:
+            episode["quiet_since"] = episode["quiet_since"] or t
+            if self._held_for(t, episode["quiet_since"]) >= 60.0:
+                minutes = (pd.Timestamp(episode["quiet_since"]) - pd.Timestamp(episode["start"])).total_seconds() / 60
+                self.note(t, action, f"{what} ended after {minutes:.0f} min (peak {episode['peak']:.1f} MW, "
+                                     f"{episode['mwh']:.2f} MWh)", mw=episode["mwh"])
+                episode = None
+        return episode

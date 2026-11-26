@@ -39,6 +39,19 @@ def test_balance_keeps_60_hz_and_the_records_work():
     assert f.lowest_hz < 59.5 and f.unsafe_s > 0 and f.worst_rocof_hz_s < 0
 
 
+def test_windowed_rocof_reads_a_steady_slope_and_ignores_an_instant():
+    steady = GridFrequency(GRID, BASE)
+    for _ in range(5):
+        steady.step(0.1, -5.0, 6.0)                       # the first 0.5 s of a 5 MW shortage
+    # The hand calculation (0.616 Hz/s), a little less: the motors' damping already eases it.
+    assert steady.rocof_window_hz_s == pytest.approx(-5 / (2 * 6 * BASE) * 60, rel=0.05)
+    blip = GridFrequency(GRID, BASE)
+    blip.step(0.005, -40.0, 0.3)                          # one very steep 5 ms step...
+    for _ in range(10):
+        blip.step(0.1, 0.0, 6.0)                          # ...then calm
+    assert abs(blip.worst_rocof_hz_s) < abs(-40 / (2 * 0.3 * BASE) * 60) / 20   # a relay sees far less
+
+
 @pytest.mark.parametrize("hz, zone", [(60.0, "normal"), (59.9, "alert"), (60.7, "unsafe"), (58.0, "trip")])
 def test_zones(hz, zone):
     f = GridFrequency(GRID, BASE)

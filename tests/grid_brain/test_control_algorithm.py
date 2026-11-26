@@ -188,11 +188,34 @@ def test_an_isolated_tile_stays_off_without_a_repair():
     assert not eq.breakers.closed["homes_07"]
 
 
-def test_shed_tiles_come_back_one_at_a_time():
-    eq, b, watch = simulate(town(), 1_200, 26.7, events={60: [lambda e: e.trip_reactor("test")]})
+def surge(t):
+    """An evening surge: every tile climbs from 0.3 to 2.2 MW over 20 minutes (slower than the
+    reactor can ramp), holds 10 minutes, then eases back. The data center is small (2 MW)."""
+    s = (t - START).total_seconds()
+    tile_kw = float(np.interp(s, [60, 1_260, 1_860, 2_460], [300.0, 2_200.0, 2_200.0, 300.0]))
+    return ({tile: tile_kw for tile in TILES} | dict(FACILITIES) | {"data_center": 2_000.0},
+            {tile: 0.0 for tile in TILES})
+
+
+def test_after_a_surge_shed_tiles_come_back_one_at_a_time():
+    eq, b, watch = simulate(surge, 3_600, 8.7, dc_kw=2_000.0)
+    shed = [r for r in b.records if r["action"] == "shed" and r["area"].startswith("homes_")]
     restores = [r["time_utc"] for r in b.records if r["action"] == "restore"]
     gaps = np.diff([t.value for t in restores]) / 1e9
-    assert len(restores) >= 1 and (gaps >= load_brain_config()["controller"]["restore"]["gap_seconds"] - 1e-6).all()
+    assert shed and len(restores) >= len(shed)                          # everyone shed came back...
+    assert (gaps >= load_brain_config()["controller"]["restore"]["gap_seconds"] - 1e-6).all()   # ...one at a time
+    assert all(eq.breakers.closed[tile] for tile in TILES)
+    assert not opened_areas(watch) & NEVER_SHED
+    # The most important first: every home before the mall, the mall before the data center.
+    order = [r["area"] for r in b.records if r["action"] == "restore"]
+    homes = [i for i, area in enumerate(order) if area.startswith("homes_")]
+    assert max(homes) < order.index("mall") < order.index("data_center")
+
+
+def test_after_a_reactor_trip_nothing_is_restored_only_rotated():
+    eq, b, watch = simulate(town(), 1_500, 26.7, events={60: [lambda e: e.trip_reactor("test")]})
+    actions = {r["action"] for r in b.records}
+    assert "restore" not in actions and "rotate" in actions             # storage is draining: swap, never add
 
 
 # ---------------------------------------------------------------- the planner
@@ -210,3 +233,24 @@ def test_the_plan_charges_the_battery_before_the_peak_and_keeps_the_reactor_insi
 
 def test_area_labels_read_like_the_brief():
     assert area_label("homes_07") == "house tile 7" and area_label("town_hall") == "town hall"
+
+
+def test_a_tired_flywheel_bank_rests_until_it_is_well_above_its_warning():
+    """Hysteresis: at 55 % a bank stops giving, and it gives again only above 60 %;
+    without the gap it would flip on and off every second at the edge."""
+    from smart_grid.core.grid_interface import FlywheelStatus
+    from smart_grid.grid_brain.control_algorithm import Measured
+
+    b = brain(26.7)
+
+    def rooms_at(speed):
+        bank = FlywheelStatus(name="lead", role="lead", speed=speed, power_mw=0.0, energy_mwh=1.0, rated_mw=4.0,
+                              warning=False)
+        m = Measured(hz=60.0, net_load=0.0, curtailed=0.0, solar_fed=0.0, nuclear=0.0, tripped=False, battery=0.0,
+                     soc=0.5, banks=(bank,))
+        return b._rooms(m).bank_out["lead"]
+
+    assert rooms_at(0.70) == 4.0
+    assert rooms_at(0.549) == 0.0                     # reached its low warning: rests
+    assert rooms_at(0.57) == 0.0                      # still resting just above it
+    assert rooms_at(0.61) == 4.0                      # well clear again: back in service

@@ -1,0 +1,30 @@
+{
+ "card": {
+  "key": "a",
+  "title": "Normal summer day",
+  "describe": "the 2024 peak day: 35.3 MW of demand at 17:00, 39.7 C",
+  "lowest_hz": 59.963200567255726,
+  "highest_hz": 60.03444167013235,
+  "worst_rocof": -0.04028955151117904,
+  "unserved_kwh": 0.0,
+  "backup_kwh": 0.0,
+  "deferred_kwh": 0.0,
+  "cut": {},
+  "dc_paused_min": 0.0,
+  "dc_backup_min": 0.0,
+  "curtailed_kwh": 0.0,
+  "ramped_mw": 179.75310742177624,
+  "dumped_mwh": 0.0,
+  "nuclear_min": 24.767404175567464,
+  "nuclear_max": 34.72181984567552,
+  "breaks": {
+   "frequency_s": 0.0,
+   "flywheel_s": 0,
+   "battery_s": 0,
+   "blackout": false
+  },
+  "break_total": 0.0,
+  "decisions": 3
+ },
+ "decisions": []
+}
