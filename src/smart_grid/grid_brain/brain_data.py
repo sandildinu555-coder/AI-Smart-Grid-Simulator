@@ -1,9 +1,10 @@
-"""What the grid brain knows: its meter log, its weather forecasts, its calendar.
+"""What the grid brain knows: its meter log, its weather forecasts, its calendar, its equipment.
 
 THE BIG RULE: the brain is a power company running a city it cannot see inside.
 Everything it learns comes through this file, from data_for_brain/ (written on
-the city's side by scripts/export_meter_log.py) and from config/brain.yaml.
-It never imports the city's code and never reads config/city.yaml
+the city's side by scripts/export_meter_log.py), from config/brain.yaml (its
+rules) and from config/grid.yaml (its own equipment's datasheets). It never
+imports the city's code and never reads the city's config
 (tests/grid_brain/test_boundary.py fails if any brain file does).
 
 Brain side: imports nothing from the city.
@@ -20,6 +21,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 BRAIN_CONFIG = ROOT / "config" / "brain.yaml"
+GRID_DATASHEETS = ROOT / "config" / "grid.yaml"
 MODELS = ROOT / "models"
 
 METER_COLUMNS = ("total_demand_kw", "rooftop_solar_kw", "nuclear_needed_kw")
@@ -34,6 +36,14 @@ HOUR = pd.Timedelta(hours=1)
 
 def load_brain_config(path=BRAIN_CONFIG) -> dict:
     """config/brain.yaml as a plain dict: the brain's rules and settings."""
+    with open(path, encoding="utf-8") as file:
+        return yaml.safe_load(file)
+
+
+def load_grid_datasheets(path=GRID_DATASHEETS) -> dict:
+    """config/grid.yaml: the datasheets of the brain's OWN equipment (reactor,
+    battery, flywheels, breakers, frequency bands). A power company knows its
+    own equipment's limits; it reads them here, never from the simulated machines."""
     with open(path, encoding="utf-8") as file:
         return yaml.safe_load(file)
 
@@ -83,6 +93,37 @@ def load_weather_forecast(config: dict | None = None, path=None) -> pd.DataFrame
     for column in ("issue_time_utc", "target_time_utc"):
         table[column] = pd.to_datetime(table[column], utc=True)
     return table.drop(columns=["issue_local", "target_local"], errors="ignore")
+
+
+def load_area_meters(config: dict | None = None, path=None) -> pd.DataFrame:
+    """The hourly breaker meters, one column per area (homes_01 ... data_center), kW,
+    indexed by UTC hour. FOR LOCATING FAULTS ONLY: the forecaster never reads them."""
+    config = config or load_brain_config()
+    path = Path(path) if path is not None else data_file(config, "area_meters")
+    if not path.exists():
+        raise _missing(path)
+    table = pd.read_csv(path)
+    table.index = pd.DatetimeIndex(pd.to_datetime(table.pop("timestamp_utc"), utc=True), name="hour_utc")
+    table = table.drop(columns=["local_time"], errors="ignore")
+    table.columns = [column.removesuffix("_kw") for column in table.columns]
+    return table
+
+
+def normal_levels(area_meters: pd.DataFrame, before_utc, zone: str, days: int = 28) -> dict:
+    """Each area's NORMAL level for every local hour: the median of that hour over
+    the `days` days before `before_utc` (never later). Returns area -> 24 values (kW).
+
+    WHY the median: one storm or outage in the window doesn't move it.
+    WHY per hour of the day: a house tile at 18:00 and at 13:00 (sun on its roofs)
+    are different "normals".
+    """
+    before = pd.Timestamp(before_utc)
+    window = area_meters[(area_meters.index < before) & (area_meters.index >= before - pd.Timedelta(days=days))]
+    if window.empty:
+        raise ValueError(f"no area meter history in the {days} days before {before}")
+    hours = window.index.tz_convert(zone).hour
+    medians = window.groupby(hours).median().reindex(range(24)).ffill().bfill()
+    return {area: medians[area].to_numpy(dtype=float) for area in medians.columns}
 
 
 def check_hourly(index: pd.DatetimeIndex) -> None:

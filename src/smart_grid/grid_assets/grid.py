@@ -67,6 +67,7 @@ class GridEquipment:
         self.armed = ()
         self.blackout = False
         self.events = []                       # (what, detail) protection did by itself
+        self.repaired = set()                  # areas the repair crew has fixed (the brain may reconnect them)
 
     # ═══════════════════════════════════════════════════════════════════
     # The brain's requests (clipped by each machine to what it can do)
@@ -85,10 +86,16 @@ class GridEquipment:
             self.breakers.open(area)
         for area in command.close_breakers:
             self.breakers.close(area)
+            self.repaired.discard(area)        # the crew's report is used up once it is back on
         if command.data_center is not None:
             self.breakers.set_data_center(command.data_center)
         if command.arm_on_reactor_trip is not None:
             self.armed = tuple(command.arm_on_reactor_trip)
+
+    def report_repaired(self, area: str):
+        """The repair crew says this area's fault is fixed (the brain sees it in GridStatus)."""
+        self.breakers._check(area)
+        self.repaired.add(area)
 
     def trip_reactor(self, why: str = "trip"):
         """The reactor leaves the grid at once; the armed actions fire in the same instant."""
@@ -190,4 +197,4 @@ class GridEquipment:
             battery_mw=self.battery.output_mw, battery_soc=self.battery.soc, flywheels=banks,
             breakers_closed=dict(self.breakers.closed), on_backup=self.breakers.on_backup(),
             data_center_mode=self.breakers.dc_mode, curtailed_kw=self.curtailed_kw,
-            armed_on_reactor_trip=self.armed, blackout=self.blackout)
+            armed_on_reactor_trip=self.armed, blackout=self.blackout, repaired_areas=tuple(sorted(self.repaired)))

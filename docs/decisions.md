@@ -953,3 +953,66 @@ The brain may only request; the equipment decides what is possible.
 - **Before LIVE 2026:** a second reactor module (to 56.3 MW total) and at least 36 MW of flywheels.
 - **The battery is small on purpose:** it covers forecast misses, not the midday surplus (a median of 8.8 MWh on the 118 surplus days of 2024), so that surplus is curtailed. Shifting data center training into sunny hours (the project's headline experiment) would aim at exactly that waste.
 - **Every response constant is an ASSUMPTION in `grid.yaml`:** time constants, droops, deadbands and frequency bands.
+
+## 2026-11-25 · Grid brain, stage 4: Algorithm 2, the control algorithm
+
+**Why:** the forecast and the equipment need a brain that plans the day and then holds the grid every second. Its order of priorities:
+1. the safety limits;
+2. supply = demand;
+3. the protected buildings;
+4. as few people cut as possible.
+
+**What:**
+- **`grid_brain/control_algorithm.py`:** `GridBrain`, holding Loop A (the planner) and Loop B (the dispatcher).
+- **`config/brain.yaml`, `controller:`:** every threshold the ladders use.
+- **`brain_data.py`:** now also loads the equipment's datasheets (`grid.yaml`), the area meters, and each area's normal level per hour (the median of the last 28 days).
+- **`grid_assets/world.py`:** the world, second by second. It takes the brain as a plain function, so neither side imports the other.
+- **`GridStatus.repaired_areas`:** the repair crew's report.
+- **Tests:** 17 in `tests/grid_brain/test_control_algorithm.py`.
+
+**Loop A (the planner, 00:00):**
+- **Reactor schedule:** forecast − battery plan, held between 50 % and 100 % of rated.
+- **Battery plan:** wait half full, charge to 80 % over the 3 hours before the forecast peak, then come back down.
+- **Normal levels:** each area's normal level per local hour.
+
+**Loop B (the dispatcher, every second), in order:**
+1. **MEASURE.**
+2. **SAFETY LIMITS:** what each machine may still do. The brain keeps off the edges: no discharging below 55 % flywheel speed, no charging above the 95 % warning, the battery inside 10–90 %.
+3. **LOCATE and ISOLATE:** an area whose meter jumped by more than 1 MW against its last 10 s AND now reads over 3× its normal for the hour.
+   - Five or more areas rising together is the weather, not a fault.
+   - This runs before the balance. **WHY:** covering a fault with more power only feeds it.
+4. **BALANCE**, as one calculation:
+   - **Need** = the town's net load with every rooftop on, plus the flywheels' recharge, plus a small frequency push.
+   - **Reactor** = the plan + the forecast's miss smoothed over 2 minutes, but never further from the need than the battery can cover.
+   - **Battery** = what the reactor isn't making right now.
+   - **Flywheels** = whatever is left this second: the lead bank first, the reserves only for gaps over 2 MW.
+   - This gives the hand-off flywheels → battery → reactor by itself.
+5. **SURPLUS:** with the reactor at its floor, the battery charges first, then rooftop solar is curtailed. Steam bypass is used only if no solar is left.
+6. **EXTREME:** triggered by any of:
+   - a deficit, meaning more than the reactor and the battery could ever give;
+   - the frequency below 59.6 Hz for 2 s;
+   - every flywheel bank at its floor while still carrying a gap.
+
+   Then it acts in this order:
+   1. the data center: pause its training if that covers the gap and it isn't urgent, otherwise send it to its own generators;
+   2. the mall;
+   3. house tiles in rotation, never one that is exporting (opening it would also drop its solar);
+   4. LAST RESORT.
+7. **RESTORE:** only when calm for 30 s, one area every 30 s, and only if the battery plus what the reactor can add within 60 s covers 1.2× the area's expected load.
+   - Order: last-resort areas, then repaired faults, then house tiles (longest off first), then the mall, then the data center in two halves.
+   - Shed tiles rotate every 15 minutes.
+8. **THE COMMAND:** checked against the limits and the priorities once more. A never-shed building can only be opened as its own fault, or in the final last-resort switch-off.
+
+**Interpretations to know:**
+- **Never-shed means the hospital, police, town hall AND the school.** The brief says the school may be disconnected only if it is the fault, so LAST RESORT keeps all four on.
+- **LAST RESORT has a final step.** If the reactor has tripped and the battery and flywheels are empty, even those four can't be fed. Then the brain switches the grid off in order: three of them run on their own generators, and the school goes dark. No machine is driven past a limit.
+- **The scheme stays armed:** if the reactor trips, the data center goes to its own generators in the same instant. Without it, a trip at the peak blacks the town out before any brain can act (stage 3).
+
+**Two bugs the smoke tests caught (worth remembering):**
+- **"Never happened" vs "not happening now".** One helper returned ∞ for a missing time. That is right for "seconds since the last switch: never", but wrong for "seconds in alarm". It made a calm grid look permanently in alarm, and the brain sent the data center to its generators on a quiet night. The fix is two separate helpers, `_seconds_since` and `_held_for`.
+- **Feedback on a fast output oscillates.** The reactor setpoint was first "plan + whatever the battery missed, measured against the reactor's output". The steam bypass moves that output within 2 s, so the setpoint swung 6 → 10 → 22 → 8 MW. The fix is a target that depends only on the state (the need and the battery's room), not on the output.
+
+**Flags:**
+- **The data center's pause is all-or-nothing** (its whole training share). A 0.6 MW gap pauses 11.5 MW of training: chunky, but it is deferred work, not lost power.
+- **The brain only sees each second.** Everything faster belongs to the machines' own controllers and the armed scheme.
+- **After a reactor trip the data center never comes back** within a scenario: with no reactor there is never enough room.

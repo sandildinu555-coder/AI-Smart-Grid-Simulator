@@ -75,3 +75,60 @@ nuclear_forecast:
     batch_size: 32
     max_epochs: 300
     patience: 40
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Algorithm 2: the control algorithm (src/smart_grid/grid_brain/control_algorithm.py)
+# ─────────────────────────────────────────────────────────────────────────────
+controller:
+  # LOOP A, the planner: once a day at 00:00, the forecast becomes a plan.
+  planner:
+    soc_normal: 0.50              # ASSUMPTION: the battery waits half full: room to give AND to take
+    soc_before_peak: 0.80         # the brief: charge up before the evening peak (the most dangerous hours:
+                                  # the need is highest and the reactor has the least room left)
+    charge_hours: 3               # spread that charge over the 3 hours before the forecast peak
+    normal_days: 28               # an area's "normal" for an hour = the median of the last 28 days at that hour
+
+  # LOOP B, the dispatcher: every second.
+  dispatcher:
+    error_time_constant_s: 120    # ASSUMPTION: the reactor follows the forecast's miss smoothed over ~2 min;
+                                  # faster wiggles stay with the battery and the flywheels
+    frequency_bias_mw_per_hz: 10  # ASSUMPTION: a small push home when the frequency drifts (like a grid's AGC)
+    battery_deadband_mw: 0.2      # ASSUMPTION: gaps smaller than this stay with the lead flywheel bank
+    reserve_threshold_mw: 2.0     # ASSUMPTION: the reserve banks get a setpoint only for gaps bigger than this
+    flywheel_restore_time_s: 300  # ASSUMPTION: when calm, bring each bank back to its 70 % over ~5 minutes...
+    flywheel_restore_max_fraction: 0.2   # ...using at most 20 % of its rating
+    soc_restore_time_s: 1800      # ASSUMPTION: when calm, follow the planned state of charge over ~30 minutes
+
+  # The SAFETY LIMITS come from config/grid.yaml (frequency safe band, flywheel speed band,
+  # battery 10-90 % and its rating). These alarms make the brain act BEFORE a limit is reached.
+  safety:
+    frequency_alarm_hz: [59.6, 60.4]   # ASSUMPTION: shed (or cut) here, 0.1 Hz inside the safe band
+    alarm_seconds: 2                   # ...when the frequency stays outside the alarm for 2 s
+
+  # LOCATE: the area whose live meter jumped abnormally.
+  anomaly:
+    window_s: 10                  # compare each meter with its own last 10 seconds
+    jump_kw: 1000                 # a jump of more than 1 MW within those seconds...
+    times_normal: 3.0             # ...that leaves the area at more than 3x its normal level for this hour
+    normal_floor_kw: 100          # "normal" is never taken below 100 kW (a tile exporting at noon reads ~0)
+    common_mode_areas: 5          # 5+ areas jumping together is the weather (a cloud), not a fault
+
+  # Who is cut, in which order (the brief).
+  priorities:
+    protected: [hospital, police, town_hall]   # never shed (they have backup generators if isolated)
+    school: school                             # disconnected ONLY if the school itself is the fault
+    data_center: data_center                   # flexible: pause training, then its own generators,
+                                               # BEFORE any homes are cut
+    mall: mall                                 # the first area to shed
+    arm_on_reactor_trip: [data_center]         # the remedial action scheme the brain keeps armed
+
+  shedding:
+    margin_mw: 0.5                # shed a little more than the gap
+    settle_s: 2                   # after a shed, wait 2 s to see its effect before shedding more
+    rotation_minutes: 15          # rotate shed house tiles (the same homes aren't always the ones cut)
+
+  restore:
+    calm_seconds: 30              # the frequency must sit in its normal band for 30 s first
+    gap_seconds: 30               # then one area at a time, 30 s apart
+    margin: 1.2                   # only if the slow units have 1.2x the area's expected load in room
+    reactor_window_s: 60          # "room" counts what the reactor can add within 60 s

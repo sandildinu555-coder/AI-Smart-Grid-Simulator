@@ -69,6 +69,7 @@ class GridStatus:
     curtailed_kw: float             # rooftop solar switched off by the brain
     armed_on_reactor_trip: tuple = ()   # what protection will do by itself if the reactor trips
     blackout: bool = False          # the grid has collapsed: nobody has grid power
+    repaired_areas: tuple = ()      # areas the repair crew reports fixed: safe to reconnect
 
 
 @dataclass(frozen=True)

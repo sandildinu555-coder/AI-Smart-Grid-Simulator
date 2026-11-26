@@ -77,9 +77,10 @@ src/smart_grid/                 the engine side: never imports Pygame
                                 and the weather generators: weather_generator (analog days),
                                 weather_lstm, weather_statistics, weather_service (day-ahead forecasts)
   grid_brain/                   Sandil's grid brain: sees only data_for_brain/ (test_boundary.py guards it)
-                                brain_data, nuclear_forecast (Algorithm 1)
+                                brain_data, nuclear_forecast (Algorithm 1), control_algorithm (Algorithm 2)
   grid_assets/                  the equipment, simulated (world side): nuclear_plant, battery, flywheels,
-                                grid_frequency (swing equation), breakers, grid (all wired together)
+                                grid_frequency (swing equation), breakers, grid (all wired together),
+                                world (city + equipment + any controller, second by second)
 ui/                             camera and every drawing file (Pygame)
 tests/                          mirrors src/, ui/ and scripts/
 data_for_city/                  the data card (README.md) and figures; raw/ and processed/ are git-ignored

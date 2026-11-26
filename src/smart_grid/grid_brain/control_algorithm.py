@@ -1,0 +1,687 @@
+"""Algorithm 2: the grid brain's control algorithm. Plan the day, then dispatch every second.
+
+LOOP A: THE PLANNER (once a day, at 00:00 Houston)
+    The 24-hour forecast (Algorithm 1) becomes a plan:
+      - a nuclear schedule inside the reactor's limits (50-100 % of rated);
+      - a battery plan: wait half full, charge to 80 % before the evening peak;
+      - each area's NORMAL level for every hour (to recognise a fault).
+
+LOOP B: THE DISPATCHER (every second)
+    It measures (MeterReading + GridStatus), then climbs a ladder:
+
+    SAFETY LIMITS   what each machine may still do without breaking a limit:
+                    frequency inside its safe band, flywheel speeds inside their
+                    band, battery 10-90 % and within its rating. No command breaks these.
+    LOCATE/ISOLATE  an area whose meter jumped abnormally is cut off FIRST.
+                    WHY first: covering a fault with more power only feeds it.
+    SURPLUS         flywheels absorb -> battery charges -> reactor ramps down
+                    (steam bypass for speed) -> rooftop solar is curtailed (last)
+    SHORTAGE        flywheels release -> battery discharges -> reactor ramps up
+                    -> EXTREME EVENT: data center (pause training, then its own
+                    generators) -> shed the mall -> shed house tiles one at a time,
+                    rotating -> LAST RESORT: only the never-shed buildings stay on
+    RESTORE         when calm and there is room: reconnect one area at a time,
+                    the most important first
+
+Every decision goes to the decision log with its time, reason and numbers:
+    "14:03:22 isolated house tile 7: +4.8 MW jump, 9.6x normal"
+
+Brain side: it sees the world only through MeterReading and GridStatus and acts
+only through Command (smart_grid.core.grid_interface). It reads only
+data_for_brain/, config/brain.yaml and config/grid.yaml.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from smart_grid.core.grid_interface import DC_BACKUP, DC_NORMAL, DC_PAUSED, Command, GridStatus, MeterReading
+
+
+def area_label(area: str) -> str:
+    """'homes_07' -> 'house tile 7', 'town_hall' -> 'town hall' (for the decision log)."""
+    if area.startswith("homes_"):
+        return f"house tile {int(area.split('_')[1])}"
+    return area.replace("_", " ")
+
+
+def clamp(value: float, low: float, high: float) -> float:
+    return min(max(value, low), high)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# LOOP A's OUTPUT: the day plan
+# ═══════════════════════════════════════════════════════════════════════════
+
+@dataclass
+class DayPlan:
+    """One day's plan: 24 hourly values, read in between by straight lines.
+
+    need_mw     the forecast: what the reactor and storage must supply
+    nuclear_mw  the reactor schedule, inside [minimum, rated]
+    battery_mw  the battery plan (+ discharge, - charge)
+    soc_target  the battery's planned state of charge during each hour
+    normal_kw   area -> its normal level for each LOCAL hour 0..23 (kW)
+    """
+    issue_utc: pd.Timestamp
+    need_mw: np.ndarray
+    nuclear_mw: np.ndarray
+    battery_mw: np.ndarray
+    soc_target: np.ndarray
+    normal_kw: dict
+    summary: str = ""
+
+    def at(self, t_utc) -> tuple[float, float, float, float]:
+        """(need, nuclear, battery, soc target) at moment t. Each hour's value sits
+        in the middle of its hour; between middles, a straight line."""
+        hours = (pd.Timestamp(t_utc) - self.issue_utc) / pd.Timedelta(hours=1) - 0.5
+        x = np.arange(len(self.need_mw))
+        return (float(np.interp(hours, x, self.need_mw)), float(np.interp(hours, x, self.nuclear_mw)),
+                float(np.interp(hours, x, self.battery_mw)), float(np.interp(hours, x, self.soc_target)))
+
+
+@dataclass
+class Cut:
+    """An area the brain has disconnected, and why."""
+    since: pd.Timestamp
+    why: str                    # "isolated" (its own fault), "shed", "last resort"
+    load_kw: float              # what it drew just before
+
+
+@dataclass
+class Measured:
+    """STEP 0's numbers for this second (MW unless named otherwise)."""
+    hz: float
+    net_load: float             # what the connected town draws from the grid, net of its rooftops
+    curtailed: float            # rooftop solar switched off now
+    solar_fed: float            # rooftop solar feeding the grid now
+    nuclear: float
+    tripped: bool
+    battery: float
+    soc: float
+    banks: tuple                # FlywheelStatus for every bank
+
+
+@dataclass
+class Rooms:
+    """STEP 1: what each machine may still do this second without breaking a limit."""
+    battery_out: float          # MW it may discharge
+    battery_in: float           # MW it may charge
+    bank_out: dict              # bank -> MW it may release
+    bank_in: dict               # bank -> MW it may absorb
+    nuclear_max: float          # 0 once tripped
+
+
+class GridBrain:
+    """Sandil's grid brain: Loop A (planner) and Loop B (dispatcher).
+
+    config       config/brain.yaml (load_brain_config())
+    datasheets   config/grid.yaml (load_grid_datasheets()): its own equipment
+    forecast_fn  forecast_fn(issue_utc) -> 24 values of nuclear_needed (kW); default:
+                 the saved forecaster on data_for_brain/ (Algorithm 1)
+    normal_fn    normal_fn(issue_utc) -> area -> 24 normal levels (kW); default:
+                 the median of each local hour over the last 28 days of area meters
+    """
+
+    def __init__(self, config: dict, datasheets: dict, forecast_fn=None, normal_fn=None):
+        c = config["controller"]
+        self.zone = config["site"]["timezone"]
+        self.brain_config = config
+        self.c = c
+        # Its own equipment, from the datasheets (the brain's knowledge, not the machines).
+        nuc, bat, fly, grid = datasheets["nuclear_plant"], datasheets["battery"], datasheets["flywheels"], datasheets["grid"]
+        self.rated = float(nuc["rated_mw"])
+        self.nuc_min = self.rated * float(nuc["min_fraction"])
+        self.nuc_lowest = max(self.nuc_min - self.rated * float(nuc["bypass_fraction"]), 0.0)
+        self.nuc_step = self.rated * float(nuc["step_fraction"])
+        self.nuc_ramp_s = self.rated * float(nuc["ramp_fraction_per_min"]) / 60.0
+        self.bat_power = float(bat["power_mw"])
+        self.bat_capacity = float(bat["energy_mwh"])
+        self.soc_min, self.soc_max = (float(x) for x in bat["soc_limits"])
+        self.speed_low, self.speed_high = (float(x) for x in fly["speed_band"])
+        self.speed_normal = float(fly["normal_speed"])
+        self.speed_warn, self.speed_warn_low = float(fly["warning_speed"]), float(fly["low_warning_speed"])
+        self.normal_band = tuple(float(x) for x in grid["frequency_hz"]["normal_band"])
+        self.f0 = float(grid["nominal_hz"])
+        self.training_share = float(datasheets["breakers"]["data_center"]["training_share"])
+        tiles = int(datasheets["breakers"]["house_tiles"])
+        self.tiles = [f"homes_{i:02d}" for i in range(1, tiles + 1)]
+        p = c["priorities"]
+        self.protected = set(p["protected"])
+        self.school = p["school"]
+        self.never_shed = self.protected | {self.school}
+        self.dc, self.mall = p["data_center"], p["mall"]
+        self.arm = tuple(p["arm_on_reactor_trip"])
+
+        self.forecast_fn = forecast_fn or self._forecast_from_data
+        self.normal_fn = normal_fn or self._normals_from_data
+        self._data = None                      # the brain's data files, loaded on first use
+
+        # Memory between seconds.
+        self.plan: DayPlan | None = None
+        self.error_ema = 0.0                   # the forecast's miss, smoothed (the reactor follows it)
+        self.history = {}                      # area -> its meter over the last seconds (for LOCATE)
+        self.cut: dict[str, Cut] = {}          # areas the brain has opened, and why
+        self.dc_cut = None                     # (mode, since, load_kw) when the brain cut the data center
+        self.rotation = 0                      # where the next house tile to shed is in the rotation
+        self.last_switch = None                # when the brain last opened or closed anything
+        self.last_shed = None
+        self.alarm_since = None                # when the frequency left the alarm band (low side)
+        self.calm_since = None                 # since when the frequency sits in its normal band
+        self.last_t = None
+        self.curtail_logged = 0.0
+        self.dumping = False
+        self.last_resort = False
+        self.tripped_seen = False
+        self.log: list[str] = []
+        self.records: list[dict] = []
+
+    # ═══════════════════════════════════════════════════════════════════
+    # The decision log
+    # ═══════════════════════════════════════════════════════════════════
+
+    def note(self, t, action: str, text: str, area: str | None = None, mw: float | None = None):
+        """One decision: '14:03:22 isolated house tile 7: +4.8 MW jump, 9.6x normal'."""
+        local = pd.Timestamp(t).tz_convert(self.zone)
+        line = f"{local:%H:%M:%S} {text}"
+        self.log.append(line)
+        self.records.append({"time_utc": pd.Timestamp(t), "local": f"{local:%Y-%m-%d %H:%M:%S}", "action": action,
+                             "area": area, "mw": mw, "text": text})
+
+    # ═══════════════════════════════════════════════════════════════════
+    # LOOP A — THE PLANNER (once a day at 00:00): forecast -> schedule
+    # ═══════════════════════════════════════════════════════════════════
+
+    def plan_day(self, issue_utc, forecast_kw=None) -> DayPlan:
+        """Turn the day's 24-hour forecast into a reactor schedule and a battery plan.
+
+        1. The forecast: nuclear_needed for 00:00-23:00 (Algorithm 1).
+        2. The battery plan: wait at soc_normal (half full); over the
+           charge_hours before the forecast peak, charge up to soc_before_peak
+           (80 %); after the peak, come back down. Its planned power is the
+           change of stored energy per hour.
+        3. The reactor schedule: need - battery plan, held inside [50 %, 100 %]
+           of rated. Hours where the forecast is below the reactor's floor will
+           be a SURPLUS: the battery charges, then rooftop solar is curtailed.
+        4. Each area's normal level for every hour (for LOCATE).
+        """
+        issue = pd.Timestamp(issue_utc)
+        need = np.asarray(self.forecast_fn(issue) if forecast_kw is None else forecast_kw, dtype=float) / 1000.0
+        pc = self.c["planner"]
+        soc = np.full(len(need), float(pc["soc_normal"]))
+        peak = int(np.argmax(need))
+        ramp = max(int(pc["charge_hours"]), 1)
+        for h in range(len(need)):
+            if peak - ramp <= h <= peak:                 # charging toward the peak, holding at the peak
+                soc[h] = pc["soc_normal"] + (pc["soc_before_peak"] - pc["soc_normal"]) * min(1.0, (h - peak + ramp) / ramp)
+            elif peak < h <= peak + ramp:                # coming back down after it
+                soc[h] = pc["soc_before_peak"] - (pc["soc_before_peak"] - pc["soc_normal"]) * (h - peak) / ramp
+        previous = np.concatenate([[soc[0]], soc[:-1]])
+        battery = (previous - soc) * self.bat_capacity             # MW: + discharge when the target falls
+        nuclear = np.clip(need - battery, self.nuc_min, self.rated)
+        below = int((need - battery < self.nuc_min).sum())
+        local_peak = (issue + pd.Timedelta(hours=peak)).tz_convert(self.zone)
+        summary = (f"plan: need {need.min():.1f}-{need.max():.1f} MW (peak {need.max():.1f} at {local_peak:%H:%M}), "
+                   f"reactor {nuclear.min():.1f}-{nuclear.max():.1f} MW, battery to {soc.max():.0%} by "
+                   f"{local_peak:%H:%M}, {below} h below the reactor's {self.nuc_min:.1f} MW floor")
+        self.plan = DayPlan(issue, need, nuclear, battery, soc, self.normal_fn(issue), summary)
+        self.note(issue, "plan", summary, mw=float(need.max()))
+        return self.plan
+
+    def _forecast_from_data(self, issue):
+        from smart_grid.grid_brain.nuclear_forecast import forecast_day, load_forecaster
+        data = self._load_data()
+        past = data["log"][data["log"].index < issue]             # WHY: nothing after midnight, ever
+        return forecast_day(data["model"], past, data["forecast"], issue).to_numpy()
+
+    def _normals_from_data(self, issue):
+        from smart_grid.grid_brain.brain_data import normal_levels
+        return normal_levels(self._load_data()["areas"], issue, self.zone, int(self.c["planner"]["normal_days"]))
+
+    def _load_data(self):
+        if self._data is None:
+            from smart_grid.grid_brain.brain_data import load_area_meters, load_meter_log, load_weather_forecast
+            from smart_grid.grid_brain.nuclear_forecast import load_forecaster
+            config = self.brain_config
+            self._data = {"log": load_meter_log(config), "forecast": load_weather_forecast(config),
+                          "areas": load_area_meters(config), "model": load_forecaster()}
+        return self._data
+
+    def _plan_if_new_day(self, t):
+        """Run LOOP A when the local day changes (and at the very start)."""
+        local = pd.Timestamp(t).tz_convert(self.zone)
+        if self.plan is None or self.plan.issue_utc.tz_convert(self.zone).date() != local.date():
+            midnight = local.normalize().tz_convert("UTC")
+            self.plan_day(midnight)
+
+    # ═══════════════════════════════════════════════════════════════════
+    # LOOP B — THE DISPATCHER (every second)
+    # ═══════════════════════════════════════════════════════════════════
+
+    def step(self, meters: MeterReading, status: GridStatus) -> Command:
+        """One second: measure, climb the ladder, return the Command."""
+        t = pd.Timestamp(meters.time_utc)
+        dt = 1.0 if self.last_t is None else max((t - self.last_t).total_seconds(), 1e-6)
+        self.last_t = t
+        self._plan_if_new_day(t)
+        out = {"open": [], "close": [], "dc": None, "arm": None}
+
+        # ═══════════════════════════════════════════════════════════════
+        # STEP 0 — MEASURE
+        # ═══════════════════════════════════════════════════════════════
+        m = Measured(hz=status.frequency_hz, net_load=sum(meters.area_kw.values()) / 1000.0,
+                     curtailed=status.curtailed_kw / 1000.0, solar_fed=meters.rooftop_solar_kw / 1000.0,
+                     nuclear=status.nuclear_mw, tripped=status.nuclear_tripped, battery=status.battery_mw,
+                     soc=status.battery_soc, banks=status.flywheels)
+        if status.blackout:
+            if not self.records or self.records[-1]["action"] != "blackout":
+                self.note(t, "blackout", "BLACKOUT: the grid has collapsed; nothing left to dispatch")
+            return Command()
+        if set(status.armed_on_reactor_trip) != set(self.arm):
+            out["arm"] = self.arm
+            self.note(t, "arm", "armed: if the reactor trips, protection sends the data center to its "
+                                "own generators in the same instant")
+        if m.tripped and not self.tripped_seen:
+            self.tripped_seen = True
+            how = ("the armed scheme sent the data center to its own generators" if status.data_center_mode == DC_BACKUP
+                   else "no scheme was armed: the data center is still on the grid")
+            self.note(t, "trip", f"REACTOR TRIPPED: {how}; storage holds the grid")
+
+        # ═══════════════════════════════════════════════════════════════
+        # STEP 1 — SAFETY LIMITS: what each machine may still do
+        # ═══════════════════════════════════════════════════════════════
+        rooms = self._rooms(m)
+        self._update_timers(t, m, dt)
+
+        # ═══════════════════════════════════════════════════════════════
+        # STEP 2 — EXTREME EVENT 1-2: LOCATE an abnormal jump, ISOLATE it
+        # ═══════════════════════════════════════════════════════════════
+        out["open"] += self._locate_and_isolate(t, meters, status)
+
+        # ═══════════════════════════════════════════════════════════════
+        # STEP 3 — BALANCE: the SURPLUS ladder and the SHORTAGE ladder
+        # ═══════════════════════════════════════════════════════════════
+        bal = self._balance(t, m, rooms, dt)
+
+        # ═══════════════════════════════════════════════════════════════
+        # STEP 4 — EXTREME EVENT 3-6: data center, shed, never-shed, last resort
+        # ═══════════════════════════════════════════════════════════════
+        acted = self._extreme(t, m, rooms, bal, meters, status, out)
+
+        # ═══════════════════════════════════════════════════════════════
+        # STEP 5 — RESTORE (only when nothing is being cut this second)
+        # ═══════════════════════════════════════════════════════════════
+        if not acted and not out["open"]:
+            self._restore(t, m, rooms, bal, meters, status, out)
+
+        # ═══════════════════════════════════════════════════════════════
+        # STEP 6 — THE COMMAND, checked against the safety limits once more
+        # ═══════════════════════════════════════════════════════════════
+        return self._command(m, rooms, bal, out, status)
+
+    # ------------------------------------------------------------------ STEP 1
+
+    def _rooms(self, m: Measured) -> Rooms:
+        """What each machine may still do. WHY stay off the edges: the brain
+        aims inside the limits, so the machines' own hard limits never have to bite."""
+        tiny = 1e-3
+        bank_out = {b.name: (b.rated_mw if b.speed > self.speed_warn_low else 0.0) for b in m.banks}
+        bank_in = {b.name: (b.rated_mw if b.speed < self.speed_warn else 0.0) for b in m.banks}
+        return Rooms(battery_out=self.bat_power if m.soc > self.soc_min + tiny else 0.0,
+                     battery_in=self.bat_power if m.soc < self.soc_max - tiny else 0.0,
+                     bank_out=bank_out, bank_in=bank_in, nuclear_max=0.0 if m.tripped else self.rated)
+
+    def _update_timers(self, t, m: Measured, dt: float):
+        """Since when the frequency has been calm (normal band), or in alarm (low side)."""
+        low_alarm = float(self.c["safety"]["frequency_alarm_hz"][0])
+        self.alarm_since = (self.alarm_since or t) if m.hz < low_alarm else None
+        calm = self.normal_band[0] <= m.hz <= self.normal_band[1]
+        self.calm_since = (self.calm_since or t) if calm else None
+
+    def _seconds_since(self, t, then) -> float:
+        """Seconds since something last HAPPENED (a switch, a shed); never happened = forever."""
+        return math.inf if then is None else (pd.Timestamp(t) - pd.Timestamp(then)).total_seconds()
+
+    def _held_for(self, t, since) -> float:
+        """Seconds a condition has HELD (calm, alarm); 0 if it doesn't hold now.
+        WHY a separate function: for a condition, None means 'not now', not 'forever'."""
+        return 0.0 if since is None else (pd.Timestamp(t) - pd.Timestamp(since)).total_seconds()
+
+    # ------------------------------------------------------------------ STEP 2
+
+    def _locate_and_isolate(self, t, meters: MeterReading, status: GridStatus) -> list[str]:
+        """LOCATE: an area whose meter (a) jumped by more than jump_kw against its own
+        last seconds AND (b) now reads more than times_normal x its normal for this hour.
+        ISOLATE: open its breaker, even a protected building's (it has backup
+        generators). Five or more areas rising together is the weather, not a fault."""
+        a = self.c["anomaly"]
+        hour = pd.Timestamp(t).tz_convert(self.zone).hour
+        found = []
+        for area, kw in meters.area_kw.items():
+            if not status.breakers_closed.get(area, True):
+                self.history.pop(area, None)
+                continue
+            past = self.history.setdefault(area, deque(maxlen=int(a["window_s"])))
+            if len(past) >= 3:
+                jump = kw - sum(past) / len(past)
+                normal = max(self.plan.normal_kw.get(area, np.zeros(24))[hour], float(a["normal_floor_kw"]))
+                if jump > float(a["jump_kw"]) and kw > float(a["times_normal"]) * normal:
+                    found.append((area, jump, kw / normal))
+            past.append(kw)
+        if len(found) >= int(a["common_mode_areas"]):
+            self.note(t, "common mode", f"{len(found)} areas rose together: the weather, not a fault")
+            return []
+        opened = []
+        for area, jump, ratio in sorted(found, key=lambda x: -x[1]):
+            self.cut[area] = Cut(pd.Timestamp(t), "isolated", meters.area_kw[area] - jump)
+            self.history.pop(area, None)
+            self.last_switch = t
+            extra = " (it runs on its backup generators in 10 s)" if area in self.protected else ""
+            self.note(t, "isolate", f"isolated {area_label(area)}: {jump / 1000:+.1f} MW jump, {ratio:.1f}x normal{extra}",
+                      area=area, mw=jump / 1000)
+            opened.append(area)
+        return opened
+
+    # ------------------------------------------------------------------ STEP 3
+
+    def _balance(self, t, m: Measured, rooms: Rooms, dt: float) -> dict:
+        """The SURPLUS and SHORTAGE ladders as one calculation.
+
+        need      = what the town draws (with every rooftop on) + the flywheels'
+                    recharge + a small frequency push. The reactor and the battery
+                    must supply it together.
+        reactor   follows the PLAN plus the forecast's miss smoothed over ~2 min
+                  (feedforward + feedback), plus anything the battery can't take.
+        battery   covers what the reactor isn't making RIGHT NOW (it is fast).
+        flywheels cover whatever is left this very second (they are fastest).
+        Below the reactor's floor (a SURPLUS): battery charges -> curtail rooftop
+        solar -> only if no solar is left, steam bypass.
+        Above the reactor's ceiling (or after a trip): a DEFICIT for STEP 4.
+        """
+        d = self.c["dispatcher"]
+        need_plan, _, battery_plan, soc_target = self.plan.at(t)
+        calm = self._held_for(t, self.calm_since) >= float(self.c["restore"]["calm_seconds"]) and not self.cut_recent(t)
+
+        # The flywheels' slow way home to their normal speed (only when calm).
+        restore = {}
+        for b in m.banks:
+            energy_normal = b.energy_mwh * (self.speed_normal / b.speed) ** 2 if b.speed > 0 else 0.0
+            push = (energy_normal - b.energy_mwh) * 3600.0 / float(d["flywheel_restore_time_s"])   # MW, + = needs charge
+            limit = float(d["flywheel_restore_max_fraction"]) * b.rated_mw
+            restore[b.name] = clamp(push, -limit, limit) if calm else 0.0
+
+        # The battery's slow way to its planned state of charge (only when calm).
+        if calm:
+            soc_push = (soc_target - m.soc) * self.bat_capacity * 3600.0 / float(d["soc_restore_time_s"])
+            battery_plan -= clamp(soc_push, -0.5 * self.bat_power, 0.5 * self.bat_power)
+
+        need_base = (m.net_load - m.curtailed) + sum(restore.values())              # every rooftop on
+        need = need_base + float(d["frequency_bias_mw_per_hz"]) * (self.f0 - m.hz)   # + a small push home
+
+        # The reactor: the plan + the forecast's miss, smoothed (feedforward + feedback),
+        # but never further from the actual need than the battery can cover. WHY that
+        # band and not "plus whatever the battery missed": the bypass moves the reactor's
+        # output within seconds, and chasing its own output made the loop oscillate.
+        alpha = 1.0 - math.exp(-dt / float(d["error_time_constant_s"]))
+        self.error_ema += ((need - need_plan) - self.error_ema) * alpha
+        reactor = clamp(need_plan - battery_plan + self.error_ema, need - rooms.battery_out, need + rooms.battery_in)
+
+        # The battery: what the reactor isn't making right now.
+        want = need - m.nuclear
+        if abs(want - battery_plan) < float(d["battery_deadband_mw"]):
+            want = battery_plan
+        battery = clamp(want, -rooms.battery_in, rooms.battery_out)
+
+        # SURPLUS beyond the reactor's floor. With the reactor AT its floor, the battery
+        # soaks up what it can; what is still extra is curtailed rooftop solar; only if
+        # no solar is left does the reactor dump steam (bypass) below its floor.
+        curtail = 0.0
+        if not m.tripped and reactor < self.nuc_min:
+            battery_at_floor = clamp(need - self.nuc_min, -rooms.battery_in, rooms.battery_out)
+            extra = max(self.nuc_min + battery_at_floor - need, 0.0)
+            curtail = min(extra, m.solar_fed + m.curtailed)
+            reactor = self.nuc_min - (extra - curtail)
+        # A DEFICIT: more than the reactor and the battery could EVER give together
+        # (the reactor's rating, or nothing at all once it has tripped).
+        deficit = max(0.0, need_base - rooms.nuclear_max - rooms.battery_out)
+        reactor = clamp(reactor, self.nuc_lowest, self.rated)
+
+        # FLYWHEELS: whatever the reactor and the battery aren't covering this second.
+        net_next = m.net_load + (curtail - m.curtailed)          # curtailing more raises the net load
+        gap = net_next - m.nuclear - battery + sum(restore.values())
+        setpoints, left = {}, gap
+        for b in sorted(m.banks, key=lambda b: b.role != "lead"):    # the lead bank first
+            if b.role != "lead" and abs(left) < float(d["reserve_threshold_mw"]):
+                share = 0.0                                          # reserves: big events only
+            else:
+                share = clamp(left, -rooms.bank_in[b.name], rooms.bank_out[b.name])
+            left -= share
+            setpoints[b.name] = clamp(share - restore[b.name], -rooms.bank_in[b.name], rooms.bank_out[b.name])
+        return {"reactor": reactor, "battery": battery, "curtail": curtail, "deficit": deficit, "gap": gap,
+                "flywheels": setpoints, "need": need, "calm": calm}
+
+    def cut_recent(self, t) -> bool:
+        return self._seconds_since(t, self.last_switch) < float(self.c["restore"]["calm_seconds"])
+
+    # ------------------------------------------------------------------ STEP 4
+
+    def _extreme(self, t, m: Measured, rooms: Rooms, bal: dict, meters, status, out) -> bool:
+        """The extreme-event ladder, when the balance can't be held:
+        (a) a DEFICIT the reactor can never cover (above its rating, or tripped);
+        (b) the frequency stuck below its alarm (59.6 Hz) for alarm_seconds;
+        (c) the fast storage running out while it is still carrying a gap.
+        Then: 3. DATA CENTER (pause training, else its own generators) -> 4. SHED
+        the mall -> house tiles one at a time, rotating, never one that is
+        exporting -> 5. never the hospital, police, town hall or school ->
+        6. LAST RESORT. Returns True if it acted."""
+        s = self.c["shedding"]
+        in_alarm = self._held_for(t, self.alarm_since) >= float(self.c["safety"]["alarm_seconds"])
+        running_out = bal["gap"] > 0 and all(rooms.bank_out[b.name] == 0.0 for b in m.banks)
+        needed = bal["deficit"]
+        if in_alarm or running_out:
+            needed = max(needed, bal["gap"], 0.0)
+        if needed <= 0.05:
+            return False
+        if self._seconds_since(t, self.last_shed) < float(s["settle_s"]) and not running_out:
+            return False                                     # let the last action show its effect first
+        needed += float(s["margin_mw"])
+        why = ("the reactor is tripped" if m.tripped else
+               "the frequency is in alarm" if in_alarm else
+               "the fast storage is running out" if running_out else "more than the reactor can ever give")
+        self.last_shed = t
+        flows = meters.area_kw
+
+        # ═══ 3. THE DATA CENTER: flexible, and cut BEFORE any homes ═══
+        dc_kw = flows.get(self.dc, 0.0)
+        if status.data_center_mode == DC_NORMAL and status.breakers_closed.get(self.dc, False) and dc_kw > 0:
+            pausable = self.training_share * dc_kw / 1000.0
+            if needed <= pausable and not (in_alarm or running_out):
+                out["dc"] = DC_PAUSED
+                self.dc_cut = (DC_PAUSED, t, dc_kw)
+                self.note(t, "data center", f"data center: pause training jobs (-{pausable:.1f} MW within 30 s), "
+                                            f"{needed:.1f} MW short ({why})", area=self.dc, mw=pausable)
+                return True
+            out["dc"] = DC_BACKUP
+            self.dc_cut = (DC_BACKUP, t, dc_kw)
+            self.note(t, "data center", f"data center to its own generators (-{dc_kw / 1000:.1f} MW at once), "
+                                        f"{needed:.1f} MW short ({why})", area=self.dc, mw=dc_kw / 1000)
+            needed -= dc_kw / 1000.0
+        elif status.data_center_mode == DC_PAUSED:
+            out["dc"] = DC_BACKUP
+            self.dc_cut = (DC_BACKUP, t, self.dc_cut[2] if self.dc_cut else dc_kw)
+            self.note(t, "data center", f"data center to its own generators (-{dc_kw / 1000:.1f} MW), "
+                                        f"still {needed:.1f} MW short ({why})", area=self.dc, mw=dc_kw / 1000)
+            needed -= dc_kw / 1000.0
+        if needed <= 0:
+            return True
+
+        # ═══ 4. SHED: the mall, then house tiles one at a time (rotating) ═══
+        # ═══ 5. NEVER: the hospital, police, town hall and school are skipped ═══
+        for area in [self.mall] + self._rotation_order():
+            if needed <= 0:
+                break
+            if not status.breakers_closed.get(area, False) or area in out["open"] or area in self.never_shed:
+                continue
+            kw = flows.get(area, 0.0)
+            if kw <= 0:
+                continue                               # WHY skip: cutting an exporting tile loses its solar too
+            out["open"].append(area)
+            self.cut[area] = Cut(pd.Timestamp(t), "shed", kw)
+            self.last_switch = t
+            needed -= kw / 1000.0
+            self.note(t, "shed", f"shed {area_label(area)} ({kw / 1000:.2f} MW), {why}", area=area, mw=kw / 1000)
+            if area.startswith("homes_"):
+                self.rotation = (self.tiles.index(area) + 1) % len(self.tiles)
+        if needed <= 0:
+            return True
+
+        # ═══ 6. LAST RESORT ═══
+        self._last_resort(t, m, rooms, status, out, needed, why)
+        return True
+
+    def _rotation_order(self) -> list[str]:
+        """House tiles from the rotation pointer on: the next one to shed comes first."""
+        return self.tiles[self.rotation:] + self.tiles[:self.rotation]
+
+    def _last_resort(self, t, m: Measured, rooms: Rooms, status, out, needed: float, why: str):
+        """Everything sheddable is already off. If storage can still carry the
+        never-shed buildings, keep them on. If not (reactor tripped AND battery
+        empty AND flywheels at their floor), de-energise the grid in a controlled
+        way: their own generators take over, and no machine is driven past a limit."""
+        nothing_left = m.tripped and rooms.battery_out == 0.0 and all(v == 0.0 for v in rooms.bank_out.values())
+        if not nothing_left:
+            if not self.last_resort:
+                self.last_resort = True
+                self.note(t, "last resort", f"LAST RESORT: only the hospital, police, town hall and school stay on "
+                                            f"({needed:.1f} MW still short, {why})")
+            return
+        for area in sorted(self.never_shed):
+            if status.breakers_closed.get(area, False) and area not in out["open"]:
+                out["open"].append(area)
+                self.cut[area] = Cut(pd.Timestamp(t), "last resort", 0.0)
+        self.last_switch = t
+        self.note(t, "last resort", "LAST RESORT: storage is empty with the reactor tripped: the grid is switched off "
+                                    "in order; the hospital, police and town hall run on their own generators")
+
+    # ------------------------------------------------------------------ STEP 5
+
+    def _restore(self, t, m: Measured, rooms: Rooms, bal: dict, meters, status, out):
+        """RESTORE: when calm, reconnect ONE area (30 s apart), the most important
+        first, only if the battery plus what the reactor can add within the
+        window can carry its expected load (x margin). Rotation: a house tile
+        off for rotation_minutes swaps with the next one in line."""
+        r = self.c["restore"]
+        if not bal["calm"] or self._seconds_since(t, self.last_switch) < float(r["gap_seconds"]):
+            return
+        reactor_room = 0.0 if m.tripped else min(self.rated - m.nuclear,
+                                                 self.nuc_step + self.nuc_ramp_s * float(r["reactor_window_s"]))
+        room = max(rooms.battery_out - max(bal["battery"], 0.0), 0.0) + max(reactor_room, 0.0)
+        hour = pd.Timestamp(t).tz_convert(self.zone).hour
+
+        def expected(area):
+            normal = self.plan.normal_kw.get(area, np.zeros(24))[hour]
+            return max(normal, self.cut[area].load_kw if area in self.cut else 0.0, 0.0) / 1000.0 * float(r["margin"])
+
+        repaired = set(status.repaired_areas)
+        order = ([a for a in sorted(self.cut) if self.cut[a].why == "last resort"]
+                 + [a for a in sorted(self.cut) if self.cut[a].why == "isolated" and a in repaired]
+                 + sorted((a for a in self.cut if self.cut[a].why == "shed" and a.startswith("homes_")),
+                          key=lambda a: self.cut[a].since)
+                 + [a for a in self.cut if self.cut[a].why == "shed" and not a.startswith("homes_")])
+        for area in order:
+            if expected(area) <= room:
+                cut = self.cut.pop(area)
+                out["close"].append(area)
+                self.last_switch = t
+                self.history.pop(area, None)
+                minutes = (pd.Timestamp(t) - cut.since).total_seconds() / 60
+                self.note(t, "restore", f"restored {area_label(area)} after {minutes:.0f} min "
+                                        f"({expected(area) / float(r['margin']):.2f} MW, room {room:.1f} MW)", area=area)
+                if cut.why == "last resort":
+                    self.last_resort = False
+                return
+        # The data center comes back last, half at a time (paused first, then all of it).
+        if self.dc_cut is not None and status.data_center_mode in (DC_BACKUP, DC_PAUSED):
+            dc_mw = self.dc_cut[2] / 1000.0
+            half = self.training_share * dc_mw
+            if status.data_center_mode == DC_BACKUP and half * float(r["margin"]) <= room:
+                out["dc"] = DC_PAUSED
+                self.last_switch = t
+                self.note(t, "restore", f"data center back on the grid with training paused (+{half:.1f} MW, "
+                                        f"room {room:.1f} MW)", area=self.dc, mw=half)
+            elif status.data_center_mode == DC_PAUSED and half * float(r["margin"]) <= room:
+                out["dc"] = DC_NORMAL
+                self.dc_cut = None
+                self.last_switch = t
+                self.note(t, "restore", f"data center training resumed (+{half:.1f} MW, room {room:.1f} MW)",
+                          area=self.dc, mw=half)
+            return
+        self._rotate(t, meters, status, out)
+
+    def _rotate(self, t, meters, status, out):
+        """A house tile shed for rotation_minutes comes back as the next one goes off."""
+        shed_tiles = sorted((a for a in self.cut if self.cut[a].why == "shed" and a.startswith("homes_")),
+                            key=lambda a: self.cut[a].since)
+        if not shed_tiles:
+            return
+        oldest = shed_tiles[0]
+        if self._seconds_since(t, self.cut[oldest].since) < 60.0 * float(self.c["shedding"]["rotation_minutes"]):
+            return
+        for area in self._rotation_order():
+            kw = meters.area_kw.get(area, 0.0)
+            if area in self.cut or not status.breakers_closed.get(area, False) or kw <= 0:
+                continue
+            back = self.cut.pop(oldest)
+            out["close"].append(oldest)
+            out["open"].append(area)
+            self.cut[area] = Cut(pd.Timestamp(t), "shed", kw)
+            self.rotation = (self.tiles.index(area) + 1) % len(self.tiles)
+            self.last_switch = t
+            self.history.pop(oldest, None)
+            minutes = (pd.Timestamp(t) - back.since).total_seconds() / 60
+            self.note(t, "rotate", f"rotation: {area_label(oldest)} back on after {minutes:.0f} min, "
+                                   f"{area_label(area)} off ({kw / 1000:.2f} MW)", area=area, mw=kw / 1000)
+            return
+
+    # ------------------------------------------------------------------ STEP 6
+
+    def _command(self, m: Measured, rooms: Rooms, bal: dict, out: dict, status) -> Command:
+        """The Command, checked once more against the safety limits and the priorities."""
+        battery = clamp(bal["battery"], -rooms.battery_in, rooms.battery_out)
+        flywheels = {name: clamp(mw, -rooms.bank_in[name], rooms.bank_out[name]) for name, mw in bal["flywheels"].items()}
+        reactor = clamp(bal["reactor"], self.nuc_lowest, self.rated)
+        # THE PRIORITIES, enforced: a never-shed building may only be opened as its own fault
+        # (isolated) or in the controlled last-resort switch-off.
+        allowed = {a for a, cut in self.cut.items() if cut.why in ("isolated", "last resort")}
+        opened = tuple(dict.fromkeys(a for a in out["open"] if a not in self.never_shed or a in allowed))
+        self._log_balance(m, bal, reactor, status)
+        return Command(nuclear_setpoint_mw=reactor, battery_mw=battery, flywheel_mw=flywheels,
+                       curtail_kw=bal["curtail"] * 1000.0, open_breakers=opened,
+                       close_breakers=tuple(dict.fromkeys(out["close"])), data_center=out["dc"],
+                       arm_on_reactor_trip=out["arm"])
+
+    def _log_balance(self, m: Measured, bal: dict, reactor: float, status):
+        """Log curtailment and steam dumping when they start, change a lot, or stop."""
+        t = self.last_t
+        curtail = bal["curtail"]
+        if curtail > 0.05 and abs(curtail - self.curtail_logged) > 0.5:
+            self.note(t, "curtail", f"curtail rooftop solar: {curtail:.1f} MW (battery "
+                                    f"{'full' if m.soc >= self.soc_max - 1e-3 else 'charging'}, reactor at its "
+                                    f"{self.nuc_min:.1f} MW floor)", mw=curtail)
+            self.curtail_logged = curtail
+        elif curtail <= 0.05 and self.curtail_logged > 0.05:
+            self.note(t, "curtail", "curtailment ended")
+            self.curtail_logged = 0.0
+        dump = 0.0 if m.tripped else self.nuc_min - reactor
+        if dump > 0.5 and not self.dumping:               # hysteresis: start above 0.5 MW, stop below 0.1 MW
+            self.dumping = True
+            self.note(t, "steam dump", f"steam bypass: reactor held at its {self.nuc_min:.1f} MW floor, output "
+                                       f"{reactor:.1f} MW (no rooftop solar left to curtail)", mw=dump)
+        elif dump < 0.1 and self.dumping:
+            self.dumping = False
+            self.note(t, "steam dump", "steam bypass ended")
