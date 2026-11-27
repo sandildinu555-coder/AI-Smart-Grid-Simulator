@@ -57,3 +57,11 @@ def test_other_buildings_keep_their_own_items(grid):
     from ui.grid_panels import equipment_items
 
     assert equipment_items("hospital", grid) is None
+
+
+def test_a_bank_covering_only_its_standby_loss_is_holding_speed():
+    from ui.grid_panels import bank_power_words
+
+    assert bank_power_words(-0.08, 0.08) == "holding speed (standby loss 0.08 MW)"
+    assert bank_power_words(-0.50, 0.08) == "+0.50 MW absorbing"
+    assert bank_power_words(+0.30, 0.08) == "-0.30 MW releasing"

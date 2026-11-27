@@ -1174,3 +1174,42 @@ The brain may only request; the equipment decides what is possible.
 - LIVE's start-up takes ~50 s (writing the LSTM's year, then 8 days of meters for the brain).
 - In LIVE the brain's meter history comes from the engine's hours as they are computed, sliders included; a slider set long ago is in the history from then on.
 - A whole-plant trip or a fault can't be triggered in the app yet: that is SCENARIO mode's job.
+
+## Stage 6C: no surplus parking, the lead flywheel's band, and standby losses from the grid
+
+**What was wrong** (20 Aug 2024 in the app, `docs/screenshots/graphs_brain_before_parking_fix.png`): at the evening peak the reactor ran ~2 MW above the town's need. The battery charged during the peak (near its 80 % ceiling), and the lead flywheel drifted up to ~85 %, because a bank above 70 % may not give back while the battery charges.
+
+**Decisions** (`control_algorithm.py`, `brain.yaml dispatcher.lead_band`):
+- **No parking.** Once the battery is at its planned target (the bottom of its planned band) or its 80 % ceiling, it gets no planned charge, so the reactor's smooth target is the need itself: it is trimmed toward the need. WHY: energy parked in a full battery is energy the reactor needn't have made (and lithium-ion ages sitting full). Surplus the reactor CAN'T avoid (below its floor) still goes battery → curtail → bypass.
+  - **Not a hard cap at this second's need.** The first version capped the reactor at the instant need; the meters wiggle ~1 % a second, so the reactor chased every wiggle and its total movement tripled on the summer day (406 → 1,241 MW). The battery still buffers those wiggles both ways; on average nothing is parked.
+- **The lead's band, 65-75 %.** Outside it, the lead comes back to 70 % THROUGH THE GRID. Above the band, it gives its extra back and the reactor (or curtailment) takes it, and in that same second the battery is not allowed to charge. Below the band, the reactor makes the refill. That is not a flywheel → battery transfer, because the battery never charges while the lead gives back. Inside the band, the energy chain is unchanged (the battery refills, nothing gives back into a charging battery).
+- **Standby losses come from the grid.** The first full day showed a hidden leak: every bank loses ~2 % of its rating (0.52 MW for all three), and the "refill to 70 %" was paying it from the battery all day: grid → battery → flywheel, losing 12 % on the way. Now the reactor covers each bank's standby loss directly ("holding speed"), and the battery only pays real refills.
+  - **Counted once.** The holding losses are added to the reactor's target explicitly, so the forecast-miss correction (the smoothed error) must leave them out; counting them in both drifted the setpoint 0.5 MW too high, and the battery charged from it.
+- **Labels.** A bank drawing only its standby loss shows "holding speed (standby loss X MW)", not "absorbing". In the scenario figures the frequency line is blank once the grid is switched off (a de-energised grid has no frequency).
+
+**After** (`docs/screenshots/graphs_brain.png`): the lead holds 70 % all day; the battery fills to 80 % from the morning surplus, holds it through the peak without recharging, and returns to its rest band after 20:00.
+
+**Tests:** a lead above its band comes back and the battery never charges while it does; a lead below its band is refilled by the reactor; a battery at its target takes no parked surplus (the reactor runs at the need + the standby losses); a bank holding speed takes its loss from the grid; the label function.
+
+**LIVE 2026 vs 2024 waste** (`scripts/size_grid.py` section 2b: the brain's rules hour by hour, perfect forecast, an estimate):
+
+| | 2024 (recorded) | LIVE 2026 (LSTM) |
+| --- | --- | --- |
+| hours below the running floor | 5,670 of 8,784 (65 %) | 29 of 8,760 (0.3 %) |
+| rooftop solar curtailed | 9,476 MWh | 0 |
+| steam dumped | 8,262 MWh | 0 |
+| one-module days | 82 of 366 | 0 of 365 |
+
+WHY the difference: 30 MW of servers in 2026 lift the need above two modules' 28.2 MW floor in almost every hour. The plant was sized for 2026 (the brief's rule), so 2024 is the year it is too big for. # ASSUMPTION in the estimate: LIVE 2026's rooftop solar = its sunlight × 2024's fleet ratio (9.74 kW per W/m²).
+
+**Scenarios, Stage 6B → 6C** (`docs/brain_report.md`, same days, events and seeds; 0 safety breaks in all nine):
+
+| Scenario | Lowest–highest Hz | Not delivered | Curtailed | Steam dumped | Reactor ramped |
+| --- | --- | --- | --- | --- | --- |
+| a) summer day | 59.96–60.04 → 59.96–60.04 | 0 → 0 | 12.2 → 12.4 MWh | 0 → 0 | **406 → 89 MW** |
+| b) winter freeze | 59.96–60.10 → 59.96–60.10 | 0 → 0 | 56.9 → 56.8 MWh | 16.8 → 16.7 MWh | **118 → 11 MW** |
+| d) data center to 10 % | 59.80–60.41 → 59.79–60.41 | 0 → 0 | 7.1 → 7.1 MWh | 11.2 → 11.2 MWh | 7 → 7 MW |
+| h2) one module trips | 59.62–60.05 → 59.62–60.05 | 0 → 0 | 0 → 0 | 0 → 0 | 26 → 25 MW |
+| h) whole plant trips | 59.71–60.08 → 59.71–60.08 | 8.9 → 8.7 MWh | 0 → 0 | 0 → 0 | 9 → 9 MW |
+
+The reactor moves far less: it no longer ramps up to feed a battery that is already at its target, and back down afterwards.

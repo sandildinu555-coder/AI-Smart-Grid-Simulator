@@ -1,4 +1,4 @@
 00:00:00 plan: need 24.8-33.4 MW (peak 33.4 at 19:00), 2 of 2 reactor modules (56.4 MW, floor 28.2 MW), reactor 28.2-35.4 MW, battery to 80% by 19:00, 15 h below the floor
 17:00:01 armed: if the whole plant trips, protection sends the data center to its own generators in the same instant
 18:00:01 REACTOR MODULE 1 TRIPPED: the data center stays on the grid; the other module (28.2 MW now) and storage hold the grid
-18:48:18 data center: pause training jobs (-12.9 MW within 30 s), 0.6 MW short (the battery can't carry the whole gap for long)
+18:48:28 data center: pause training jobs (-12.9 MW within 30 s), 0.6 MW short (the battery can't carry the whole gap for long)

@@ -187,6 +187,7 @@ class GridBrain:
         self.speed_low, self.speed_high = (float(x) for x in fly["speed_band"])
         self.speed_normal = float(fly["normal_speed"])
         self.speed_warn, self.speed_warn_low = float(fly["warning_speed"]), float(fly["low_warning_speed"])
+        self.standby_loss = float(fly["standby_loss_fraction"])      # of each bank's rating, always
         self.normal_band = tuple(float(x) for x in grid["frequency_hz"]["normal_band"])
         self.f0 = float(grid["nominal_hz"])
         self.training_share = float(datasheets["breakers"]["data_center"]["training_share"])
@@ -230,6 +231,7 @@ class GridBrain:
         self.emergency = False
         self.deficit_seen = False              # last second, the reactor couldn't cover the load
         self.refill_mw = 0.0                   # what the battery is giving the flywheels this second
+        self.parking_allowed = True            # may the battery take a planned charge this second?
         self.measured_need_kw = None           # what the meters showed last second (the planner's fallback)
         self.log: list[str] = []
         self.records: list[dict] = []
@@ -571,6 +573,10 @@ class GridBrain:
         curtail rooftop solar -> only if no solar is left, steam bypass.
         Above what the running modules can ever give (or after a trip): a DEFICIT
         for STEP 4 (or a gap the battery can't carry for hold_minutes).
+        NO PARKING: once the battery is at its planned target (or its 80 % ceiling),
+        the reactor makes no extra for it: it is trimmed toward the need.
+        THE LEAD BAND: a lead flywheel outside 65-75 % is brought back through the
+        grid (the reactor's setpoint), never by the battery charging from it.
         """
         d = self.c["dispatcher"]
         need_plan, _, battery_plan, soc_low, soc_high = self.plan.at(t)
@@ -585,10 +591,31 @@ class GridBrain:
             # WHY not after a trip: only the reactor or the battery may refill a flywheel;
             # one flywheel refilling another just turns stored energy into losses.
             restore[b.name] = clamp(push, -limit, limit) if calm and not m.tripped else 0.0
+        # THE LEAD BAND: outside 65-75 % the lead bank comes home THROUGH THE GRID.
+        lead = next((b for b in m.banks if b.role == "lead"), None)
+        band_low, band_high = (float(x) for x in d.get("lead_band", (0.0, 1.0)))
+        lead_high = lead is not None and lead.speed > band_high and not m.tripped
+        lead_low = lead is not None and lead.speed < band_low and not m.tripped
+        if (lead_high or lead_low) and not calm and not m.tripped:
+            # WHY even when not calm (but only inside the alarm band): a slow drift is not an event.
+            if self.alarm_band[0] <= m.hz <= self.alarm_band[1]:
+                energy_normal = lead.energy_mwh * (self.speed_normal / lead.speed) ** 2
+                push = (energy_normal - lead.energy_mwh) * 3600.0 / float(d["flywheel_restore_time_s"])
+                limit = float(d["flywheel_restore_max_fraction"]) * lead.rated_mw
+                restore[lead.name] = clamp(push, -limit, limit)
+        # Below the band, the REACTOR refills the lead (it is part of the need); inside the
+        # band, the battery does (THE ENERGY CHAIN).
+        grid_refill = max(restore.get(lead.name, 0.0), 0.0) if lead_low else 0.0
+        # HOLDING SPEED: every bank loses ~2 % of its rating (bearings, vacuum pump). The
+        # GRID covers that loss, so a bank that is only holding its speed costs the battery
+        # nothing. WHY not the battery: grid -> battery -> flywheel loses 12 % on the way, all day.
+        hold = {b.name: (0.0 if m.tripped else self.standby_loss * b.rated_mw) for b in m.banks}
+        grid_refill += sum(hold.values())
+
         # THE ENERGY CHAIN, part 1: the battery refills the flywheels only while it is
         # above its normal floor (30 %). Below it, the flywheels wait.
         if m.soc <= self.soc_floor + 1e-3:
-            restore = {name: min(mw, 0.0) for name, mw in restore.items()}
+            restore = {name: (mw if (lead_low and name == lead.name) else min(mw, 0.0)) for name, mw in restore.items()}
 
         # The battery's slow way back into its planned band (only when calm).
         if calm:
@@ -596,49 +623,74 @@ class GridBrain:
             soc_push = (target - m.soc) * self.bat_capacity * 3600.0 / float(d["soc_restore_time_s"])
             battery_plan -= clamp(soc_push, -0.5 * self.bat_power, 0.5 * self.bat_power)
 
+        # NO PARKING: at (or above) its planned target, or at its 80 % ceiling, the battery
+        # gets no planned charge, so the reactor's (smooth) target is the need itself.
+        # WHY: energy parked in a full battery is energy the reactor needn't have made (and
+        # lithium-ion ages sitting full); trimming the reactor wastes nothing.
+        # WHY the smooth target and not a hard cap at this second's need: the meters wiggle
+        # ~1 % every second; a reactor capped at the instant need chases every wiggle (it
+        # tripled the reactor's movement). The battery still buffers those wiggles both ways.
+        room_to_park = m.soc < soc_low - 1e-3 and m.soc < self.soc_ceiling - 1e-3
+        if not room_to_park:
+            battery_plan = max(battery_plan, 0.0)
+        self.parking_allowed = room_to_park
+
         load = m.net_load - m.curtailed                                              # every rooftop on
         bias = float(d["frequency_bias_mw_per_hz"]) * (self.f0 - m.hz)              # a small push home
 
         def reactor_and_battery(release: float):
             """The reactor and the battery's power when the flywheels give back `release` MW."""
-            need = load + release + bias
+            need = load + release + bias + grid_refill
             # The reactor: the plan + the forecast's miss, smoothed (feedforward + feedback),
             # but never further from the actual need than the battery can cover. WHY that
             # band and not "plus whatever the battery missed": the bypass moves the reactor's
             # output within seconds, and chasing its own output made the loop oscillate.
-            reactor = clamp(need_plan - battery_plan + self.error_ema, need - rooms.battery_out, need + rooms.battery_in)
+            reactor = clamp(need_plan - battery_plan + self.error_ema + grid_refill, need - rooms.battery_out,
+                            need + rooms.battery_in)
             want = need - m.nuclear                                                  # what the reactor isn't making
             if abs(want - battery_plan) < float(d["battery_deadband_mw"]):
                 want = battery_plan
             return need, reactor, want
 
         # THE ENERGY CHAIN, part 2: NEVER flywheel -> battery. A bank above its 70 % gives
-        # its extra back only while the battery is not charging.
+        # its extra back only while the battery is not charging. Inside the lead band that
+        # means the bank waits; a lead ABOVE the band gives back anyway, and the battery
+        # stops charging for that moment (the reactor is trimmed instead).
         release = sum(min(mw, 0.0) for mw in restore.values())
         need, reactor, want = reactor_and_battery(release)
         if release < 0 and want < -float(d["battery_deadband_mw"]):
-            restore = {name: max(mw, 0.0) for name, mw in restore.items()}
-            release = 0.0
-            need, reactor, want = reactor_and_battery(release)
+            if lead_high:
+                want = max(want, 0.0)
+            else:
+                restore = {name: max(mw, 0.0) for name, mw in restore.items()}
+                release = 0.0
+                need, reactor, want = reactor_and_battery(release)
         alpha = 1.0 - math.exp(-dt / float(d["error_time_constant_s"]))
-        self.error_ema += ((need - need_plan) - self.error_ema) * alpha
+        # WHY minus grid_refill: the standby losses and the lead's refill are added to the reactor's
+        # target explicitly; counting them in the forecast's miss too would add them twice.
+        self.error_ema += ((need - grid_refill - need_plan) - self.error_ema) * alpha
 
-        # THE ENERGY CHAIN, part 3: the battery pays for the flywheels' refill, within its rating.
-        refill = sum(max(mw, 0.0) for mw in restore.values())
+        # THE ENERGY CHAIN, part 3: the battery pays for the flywheels' refill, within its rating
+        # (except the lead's refill below its band: the reactor makes that one).
+        refill = sum(max(mw, 0.0) for name, mw in restore.items() if not (lead_low and name == lead.name))
         spare = max(rooms.battery_out - max(want, 0.0), 0.0)
         if refill > spare:
             scale = spare / refill
-            restore = {name: (mw * scale if mw > 0 else mw) for name, mw in restore.items()}
+            restore = {name: (mw * scale if mw > 0 and not (lead_low and name == lead.name) else mw)
+                       for name, mw in restore.items()}
             refill = spare
         self.refill_mw = refill
-        battery = clamp(want + refill, -rooms.battery_in, rooms.battery_out)
+        # Never charging while the lead gives back (it would be a flywheel -> battery transfer).
+        no_charge = lead_high and release < 0
+        battery_in = 0.0 if no_charge else rooms.battery_in
+        battery = clamp(want + refill, -battery_in, rooms.battery_out)
 
         # SURPLUS beyond the reactor's floor. With the reactor AT its floor, the battery
         # soaks up what it can (up to 80 %); what is still extra is curtailed rooftop solar;
         # only if no solar is left does the reactor dump steam (bypass) below its floor.
         curtail = 0.0
         if not m.tripped and reactor < self.nuc_min:
-            battery_at_floor = clamp(need - self.nuc_min + refill, -rooms.battery_in, rooms.battery_out)
+            battery_at_floor = clamp(need - self.nuc_min + refill, -battery_in, rooms.battery_out)
             extra = max(self.nuc_min + battery_at_floor - refill - need, 0.0)
             curtail = min(extra, m.solar_fed + m.curtailed)
             reactor = self.nuc_min - (extra - curtail)
@@ -656,7 +708,7 @@ class GridBrain:
 
         # FLYWHEELS: whatever the reactor and the battery aren't covering this second.
         net_next = m.net_load + (curtail - m.curtailed)          # curtailing more raises the net load
-        gap = net_next - m.nuclear - battery + sum(restore.values())
+        gap = net_next - m.nuclear - battery + sum(restore.values()) + sum(hold.values())
         setpoints, left = {}, gap
         lead = next((b for b in m.banks if b.role == "lead"), None)
         lead_room = 0.0 if lead is None else (rooms.bank_out[lead.name] if gap > 0 else rooms.bank_in[lead.name])
@@ -666,7 +718,8 @@ class GridBrain:
             else:
                 share = clamp(left, -rooms.bank_in[b.name], rooms.bank_out[b.name])
             left -= share
-            setpoints[b.name] = clamp(share - restore[b.name], -rooms.bank_in[b.name], rooms.bank_out[b.name])
+            setpoints[b.name] = clamp(share - restore[b.name] - hold[b.name], -rooms.bank_in[b.name],
+                                      rooms.bank_out[b.name])
         return {"reactor": reactor, "battery": battery, "curtail": curtail, "deficit": deficit, "gap": gap,
                 "flywheels": setpoints, "need": need, "calm": calm, "refill": refill}
 

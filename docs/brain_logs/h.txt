@@ -1,91 +1,89 @@
 00:00:00 plan: need 24.8-33.4 MW (peak 33.4 at 19:00), 2 of 2 reactor modules (56.4 MW, floor 28.2 MW), reactor 28.2-35.4 MW, battery to 80% by 19:00, 15 h below the floor
 17:00:01 armed: if the whole plant trips, protection sends the data center to its own generators in the same instant
 18:00:01 REACTOR TRIPPED: the armed scheme sent the data center to its own generators; storage holds the grid
-18:21:48 shed mall (0.49 MW), the reactor is tripped
-18:21:48 shed house tile 1 (0.28 MW), the reactor is tripped
-18:27:03 shed house tile 2 (0.30 MW), the reactor is tripped
-18:27:03 shed house tile 3 (0.36 MW), the reactor is tripped
-18:31:37 shed house tile 4 (0.34 MW), the reactor is tripped
-18:31:37 shed house tile 5 (0.33 MW), the reactor is tripped
-18:36:48 rotation: house tile 1 back on after 15 min, house tile 6 off (0.39 MW)
-18:38:01 shed house tile 7 (0.38 MW), the reactor is tripped
-18:38:01 shed house tile 8 (0.32 MW), the reactor is tripped
-18:42:03 rotation: house tile 2 back on after 15 min, house tile 9 off (0.41 MW)
-18:42:33 rotation: house tile 3 back on after 16 min, house tile 10 off (0.34 MW)
-18:45:36 shed house tile 11 (0.36 MW), the reactor is tripped
-18:45:36 shed house tile 12 (0.43 MW), the reactor is tripped
-18:46:37 rotation: house tile 4 back on after 15 min, house tile 13 off (0.45 MW)
-18:47:07 rotation: house tile 5 back on after 16 min, house tile 14 off (0.35 MW)
-18:51:48 rotation: house tile 6 back on after 15 min, house tile 15 off (0.33 MW)
-18:53:01 rotation: house tile 7 back on after 15 min, house tile 16 off (0.33 MW)
-18:53:31 rotation: house tile 8 back on after 16 min, house tile 17 off (0.31 MW)
-18:53:51 shed house tile 18 (0.43 MW), the reactor is tripped
-18:53:51 shed house tile 19 (0.40 MW), the reactor is tripped
-18:57:03 rotation: house tile 9 back on after 15 min, house tile 20 off (0.30 MW)
-18:57:33 rotation: house tile 10 back on after 15 min, house tile 1 off (0.31 MW)
-19:00:36 rotation: house tile 11 back on after 15 min, house tile 2 off (0.34 MW)
-19:01:06 rotation: house tile 12 back on after 16 min, house tile 3 off (0.39 MW)
-19:01:37 rotation: house tile 13 back on after 15 min, house tile 4 off (0.37 MW)
-19:01:38 shed house tile 5 (0.35 MW), the reactor is tripped
-19:01:38 shed house tile 6 (0.40 MW), the reactor is tripped
-19:02:10 rotation: house tile 14 back on after 15 min, house tile 7 off (0.41 MW)
-19:06:48 rotation: house tile 15 back on after 15 min, house tile 8 off (0.34 MW)
-19:08:01 rotation: house tile 16 back on after 15 min, house tile 9 off (0.41 MW)
-19:08:31 rotation: house tile 17 back on after 15 min, house tile 10 off (0.35 MW)
-19:09:01 rotation: house tile 18 back on after 15 min, house tile 11 off (0.38 MW)
-19:09:31 rotation: house tile 19 back on after 16 min, house tile 12 off (0.44 MW)
-19:12:03 rotation: house tile 20 back on after 15 min, house tile 13 off (0.47 MW)
-19:12:33 rotation: house tile 1 back on after 15 min, house tile 14 off (0.38 MW)
-19:15:36 rotation: house tile 2 back on after 15 min, house tile 15 off (0.34 MW)
-19:16:06 rotation: house tile 3 back on after 15 min, house tile 16 off (0.36 MW)
-19:16:27 shed house tile 17 (0.33 MW), the reactor is tripped
-19:16:27 shed house tile 18 (0.45 MW), the reactor is tripped
-19:16:59 rotation: house tile 4 back on after 15 min, house tile 19 off (0.43 MW)
-19:17:29 rotation: house tile 5 back on after 16 min, house tile 20 off (0.33 MW)
-19:17:59 rotation: house tile 6 back on after 16 min, house tile 1 off (0.32 MW)
-19:18:29 rotation: house tile 7 back on after 16 min, house tile 2 off (0.35 MW)
-19:21:48 rotation: house tile 8 back on after 15 min, house tile 3 off (0.41 MW)
-19:23:01 rotation: house tile 9 back on after 15 min, house tile 4 off (0.40 MW)
-19:23:31 rotation: house tile 10 back on after 15 min, house tile 5 off (0.38 MW)
-19:24:01 rotation: house tile 11 back on after 15 min, house tile 6 off (0.41 MW)
-19:24:31 rotation: house tile 12 back on after 15 min, house tile 7 off (0.43 MW)
-19:27:03 rotation: house tile 13 back on after 15 min, house tile 8 off (0.36 MW)
-19:27:33 rotation: house tile 14 back on after 15 min, house tile 9 off (0.43 MW)
-19:28:35 shed house tile 10 (0.36 MW), the reactor is tripped
-19:28:35 shed house tile 11 (0.38 MW), the reactor is tripped
-19:30:36 rotation: house tile 15 back on after 15 min, house tile 12 off (0.46 MW)
-19:31:06 rotation: house tile 16 back on after 15 min, house tile 13 off (0.46 MW)
-19:31:36 rotation: house tile 17 back on after 15 min, house tile 14 off (0.39 MW)
-19:32:06 rotation: house tile 18 back on after 16 min, house tile 15 off (0.35 MW)
-19:32:36 rotation: house tile 19 back on after 16 min, house tile 16 off (0.37 MW)
-19:33:06 rotation: house tile 20 back on after 16 min, house tile 17 off (0.34 MW)
-19:33:36 rotation: house tile 1 back on after 16 min, house tile 18 off (0.45 MW)
-19:34:06 rotation: house tile 2 back on after 16 min, house tile 19 off (0.45 MW)
-19:36:48 rotation: house tile 3 back on after 15 min, house tile 20 off (0.33 MW)
-19:38:01 rotation: house tile 4 back on after 15 min, house tile 1 off (0.34 MW)
-19:38:31 rotation: house tile 5 back on after 15 min, house tile 2 off (0.36 MW)
-19:39:01 rotation: house tile 6 back on after 15 min, house tile 3 off (0.41 MW)
-19:39:31 rotation: house tile 7 back on after 15 min, house tile 4 off (0.41 MW)
-19:42:03 rotation: house tile 8 back on after 15 min, house tile 5 off (0.38 MW)
-19:42:33 rotation: house tile 9 back on after 15 min, house tile 6 off (0.41 MW)
-19:43:35 rotation: house tile 10 back on after 15 min, house tile 7 off (0.43 MW)
-19:44:05 rotation: house tile 11 back on after 16 min, house tile 8 off (0.36 MW)
-19:45:36 rotation: house tile 12 back on after 15 min, house tile 9 off (0.44 MW)
-19:46:06 rotation: house tile 13 back on after 15 min, house tile 10 off (0.37 MW)
-19:46:36 rotation: house tile 14 back on after 15 min, house tile 11 off (0.38 MW)
-19:47:06 rotation: house tile 15 back on after 15 min, house tile 12 off (0.45 MW)
-19:47:36 rotation: house tile 16 back on after 15 min, house tile 13 off (0.46 MW)
-19:48:06 rotation: house tile 17 back on after 15 min, house tile 14 off (0.38 MW)
-19:48:36 rotation: house tile 18 back on after 15 min, house tile 15 off (0.36 MW)
-19:49:06 rotation: house tile 19 back on after 15 min, house tile 16 off (0.36 MW)
-19:51:48 rotation: house tile 20 back on after 15 min, house tile 17 off (0.33 MW)
-19:53:01 rotation: house tile 1 back on after 15 min, house tile 18 off (0.45 MW)
-19:53:31 rotation: house tile 2 back on after 15 min, house tile 19 off (0.43 MW)
-19:54:01 rotation: house tile 3 back on after 15 min, house tile 20 off (0.34 MW)
-19:54:31 rotation: house tile 4 back on after 15 min, house tile 1 off (0.34 MW)
-19:56:09 shed house tile 2 (0.37 MW), the reactor is tripped
-19:56:09 shed house tile 3 (0.41 MW), the reactor is tripped
-19:57:03 rotation: house tile 5 back on after 15 min, house tile 4 off (0.39 MW)
-19:57:33 rotation: house tile 6 back on after 15 min, house tile 5 off (0.38 MW)
-19:58:35 rotation: house tile 7 back on after 15 min, house tile 6 off (0.40 MW)
-19:59:05 rotation: house tile 8 back on after 15 min, house tile 7 off (0.43 MW)
+18:23:12 shed mall (0.48 MW), the reactor is tripped
+18:23:12 shed house tile 1 (0.29 MW), the reactor is tripped
+18:28:33 shed house tile 2 (0.30 MW), the reactor is tripped
+18:28:33 shed house tile 3 (0.36 MW), the reactor is tripped
+18:33:18 shed house tile 4 (0.34 MW), the reactor is tripped
+18:33:18 shed house tile 5 (0.33 MW), the reactor is tripped
+18:38:12 rotation: house tile 1 back on after 15 min, house tile 6 off (0.38 MW)
+18:39:36 shed house tile 7 (0.39 MW), the reactor is tripped
+18:39:36 shed house tile 8 (0.32 MW), the reactor is tripped
+18:43:33 rotation: house tile 2 back on after 15 min, house tile 9 off (0.41 MW)
+18:44:03 rotation: house tile 3 back on after 16 min, house tile 10 off (0.35 MW)
+18:46:54 shed house tile 11 (0.36 MW), the reactor is tripped
+18:46:54 shed house tile 12 (0.43 MW), the reactor is tripped
+18:48:18 rotation: house tile 4 back on after 15 min, house tile 13 off (0.46 MW)
+18:48:48 rotation: house tile 5 back on after 16 min, house tile 14 off (0.35 MW)
+18:53:12 rotation: house tile 6 back on after 15 min, house tile 15 off (0.32 MW)
+18:54:36 rotation: house tile 7 back on after 15 min, house tile 16 off (0.33 MW)
+18:55:05 shed house tile 17 (0.31 MW), the reactor is tripped
+18:55:05 shed house tile 18 (0.44 MW), the reactor is tripped
+18:55:37 rotation: house tile 8 back on after 16 min, house tile 19 off (0.41 MW)
+18:58:33 rotation: house tile 9 back on after 15 min, house tile 20 off (0.30 MW)
+18:59:03 rotation: house tile 10 back on after 15 min, house tile 1 off (0.31 MW)
+19:01:54 rotation: house tile 11 back on after 15 min, house tile 2 off (0.34 MW)
+19:02:24 rotation: house tile 12 back on after 16 min, house tile 3 off (0.38 MW)
+19:03:18 rotation: house tile 13 back on after 15 min, house tile 4 off (0.38 MW)
+19:03:19 shed house tile 5 (0.35 MW), the reactor is tripped
+19:03:19 shed house tile 6 (0.40 MW), the reactor is tripped
+19:03:51 rotation: house tile 14 back on after 15 min, house tile 7 off (0.40 MW)
+19:08:12 rotation: house tile 15 back on after 15 min, house tile 8 off (0.34 MW)
+19:09:36 rotation: house tile 16 back on after 15 min, house tile 9 off (0.42 MW)
+19:10:06 rotation: house tile 17 back on after 15 min, house tile 10 off (0.36 MW)
+19:10:36 rotation: house tile 18 back on after 16 min, house tile 11 off (0.37 MW)
+19:11:06 rotation: house tile 19 back on after 15 min, house tile 12 off (0.45 MW)
+19:13:33 rotation: house tile 20 back on after 15 min, house tile 13 off (0.46 MW)
+19:14:03 rotation: house tile 1 back on after 15 min, house tile 14 off (0.37 MW)
+19:16:54 rotation: house tile 2 back on after 15 min, house tile 15 off (0.33 MW)
+19:17:24 rotation: house tile 3 back on after 15 min, house tile 16 off (0.35 MW)
+19:17:28 shed house tile 17 (0.33 MW), the reactor is tripped
+19:17:28 shed house tile 18 (0.46 MW), the reactor is tripped
+19:18:18 rotation: house tile 4 back on after 15 min, house tile 19 off (0.42 MW)
+19:18:48 rotation: house tile 5 back on after 15 min, house tile 20 off (0.32 MW)
+19:19:18 rotation: house tile 6 back on after 16 min, house tile 1 off (0.33 MW)
+19:19:48 rotation: house tile 7 back on after 16 min, house tile 2 off (0.35 MW)
+19:23:12 rotation: house tile 8 back on after 15 min, house tile 3 off (0.41 MW)
+19:24:36 rotation: house tile 9 back on after 15 min, house tile 4 off (0.40 MW)
+19:25:06 rotation: house tile 10 back on after 15 min, house tile 5 off (0.38 MW)
+19:25:36 rotation: house tile 11 back on after 15 min, house tile 6 off (0.41 MW)
+19:26:06 rotation: house tile 12 back on after 15 min, house tile 7 off (0.43 MW)
+19:28:33 rotation: house tile 13 back on after 15 min, house tile 8 off (0.35 MW)
+19:28:46 shed house tile 9 (0.44 MW), the reactor is tripped
+19:28:46 shed house tile 10 (0.37 MW), the reactor is tripped
+19:29:18 rotation: house tile 14 back on after 15 min, house tile 11 off (0.38 MW)
+19:31:54 rotation: house tile 15 back on after 15 min, house tile 12 off (0.46 MW)
+19:32:24 rotation: house tile 16 back on after 15 min, house tile 13 off (0.47 MW)
+19:32:54 rotation: house tile 17 back on after 15 min, house tile 14 off (0.39 MW)
+19:33:24 rotation: house tile 18 back on after 16 min, house tile 15 off (0.36 MW)
+19:33:54 rotation: house tile 19 back on after 16 min, house tile 16 off (0.37 MW)
+19:34:24 rotation: house tile 20 back on after 16 min, house tile 17 off (0.34 MW)
+19:34:54 rotation: house tile 1 back on after 16 min, house tile 18 off (0.45 MW)
+19:35:24 rotation: house tile 2 back on after 16 min, house tile 19 off (0.43 MW)
+19:38:12 rotation: house tile 3 back on after 15 min, house tile 20 off (0.34 MW)
+19:39:36 rotation: house tile 4 back on after 15 min, house tile 1 off (0.33 MW)
+19:40:06 rotation: house tile 5 back on after 15 min, house tile 2 off (0.36 MW)
+19:40:36 rotation: house tile 6 back on after 15 min, house tile 3 off (0.42 MW)
+19:41:06 rotation: house tile 7 back on after 15 min, house tile 4 off (0.41 MW)
+19:43:33 rotation: house tile 8 back on after 15 min, house tile 5 off (0.38 MW)
+19:44:03 rotation: house tile 9 back on after 15 min, house tile 6 off (0.41 MW)
+19:44:33 rotation: house tile 10 back on after 16 min, house tile 7 off (0.42 MW)
+19:45:03 rotation: house tile 11 back on after 16 min, house tile 8 off (0.35 MW)
+19:46:54 rotation: house tile 12 back on after 15 min, house tile 9 off (0.43 MW)
+19:47:24 rotation: house tile 13 back on after 15 min, house tile 10 off (0.36 MW)
+19:47:54 rotation: house tile 14 back on after 15 min, house tile 11 off (0.38 MW)
+19:48:24 rotation: house tile 15 back on after 15 min, house tile 12 off (0.45 MW)
+19:48:54 rotation: house tile 16 back on after 15 min, house tile 13 off (0.46 MW)
+19:49:24 rotation: house tile 17 back on after 15 min, house tile 14 off (0.39 MW)
+19:49:54 rotation: house tile 18 back on after 15 min, house tile 15 off (0.35 MW)
+19:50:24 rotation: house tile 19 back on after 15 min, house tile 16 off (0.36 MW)
+19:53:12 rotation: house tile 20 back on after 15 min, house tile 17 off (0.34 MW)
+19:54:36 rotation: house tile 1 back on after 15 min, house tile 18 off (0.45 MW)
+19:55:06 rotation: house tile 2 back on after 15 min, house tile 19 off (0.44 MW)
+19:55:36 rotation: house tile 3 back on after 15 min, house tile 20 off (0.34 MW)
+19:56:06 rotation: house tile 4 back on after 15 min, house tile 1 off (0.34 MW)
+19:58:33 shed house tile 2 (0.37 MW), the reactor is tripped
+19:58:33 shed house tile 3 (0.41 MW), the reactor is tripped
+19:59:05 rotation: house tile 5 back on after 16 min, house tile 4 off (0.40 MW)
+19:59:35 rotation: house tile 6 back on after 16 min, house tile 5 off (0.38 MW)

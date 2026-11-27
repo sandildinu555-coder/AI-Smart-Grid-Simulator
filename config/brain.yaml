@@ -128,6 +128,11 @@ controller:
     # a bank above 70 % gives its extra back only while the battery isn't charging.
     # WHY this order: the flywheels must be ready for the NEXT second's event; the battery has
     # minutes of energy to spare; the reactor is the slow, cheap source behind them both.
+    lead_band: [0.65, 0.75]       # ASSUMPTION: the LEAD bank may drift 65-75 %. Outside it, the brain brings it
+                                  # back to 70 % THROUGH THE GRID: the reactor's setpoint moves (or solar is
+                                  # curtailed), and the battery doesn't charge while the lead gives back.
+                                  # WHY: the lead answers every wiggle; small leftovers add up, and a lead
+                                  # stuck at 85 % has little room left to absorb the next surplus
     flywheel_restore_time_s: 300  # ASSUMPTION: when calm, bring each bank back to its 70 % over ~5 minutes...
     flywheel_restore_max_fraction: 0.2   # ...using at most 20 % of its rating
     flywheel_rest_until_speed: 0.60   # ASSUMPTION: a bank that reached its 55 % low warning rests (gives

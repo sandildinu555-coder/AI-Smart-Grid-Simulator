@@ -105,7 +105,7 @@ Why flywheel plus small battery instead of a big battery: big batteries are expe
 | Data center | Servers (IT): 10 MW in 2022, 15 MW in 2023, 20 MW in 2024, 25 MW in 2025, 30 MW in 2026 (`config/city.yaml` data_center:). Power = IT + cooling + overheads, a formula of the temperature |
 | Critical loads | Hospital, police, town hall: backup generators, never shed |
 | Other loads | School (never shed unless it is the fault), shopping mall |
-| Storage | Flywheels: **26 MW** in 3 banks (lead 4 MW, two reserves of 11 MW), all spinning; speed 50–100 % of 16,000 rpm, normal 70 % (11,200 rpm). Battery: **10 MW / 20 MWh**; the brain keeps it at 50–60 % at rest, never below 30 % except in an emergency (10 %), and above 80 % only just before a planned need. After an event the battery refills the flywheels and the grid refills the battery. Every datasheet number is in `config/grid.yaml`, the battery rules in `config/brain.yaml` |
+| Storage | Flywheels: **26 MW** in 3 banks (lead 4 MW, two reserves of 11 MW), all spinning; speed 50–100 % of 16,000 rpm, normal 70 % (11,200 rpm). Battery: **10 MW / 20 MWh**; the brain keeps it at 50–60 % at rest, never below 30 % except in an emergency (10 %), and above 80 % only just before a planned need. After an event the battery refills the flywheels and the grid refills the battery; the grid also covers the flywheels' standby losses, keeps the lead bank within 65–75 %, and the reactor never runs above the need to park energy in a battery that is already at its target. Every datasheet number is in `config/grid.yaml`, the battery rules in `config/brain.yaml` |
 | Data | Three real years, 2022-2024 (Dream City dataset), plus generated years |
 
 Load priority when shedding:

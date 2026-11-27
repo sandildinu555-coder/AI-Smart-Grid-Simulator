@@ -3,8 +3,8 @@
   "key": "b",
   "title": "Normal winter day",
   "describe": "the January 2024 freeze: -7.1 C at 06:00; 6 sunny hours below the reactor's floor",
-  "lowest_hz": 59.9631867282956,
-  "highest_hz": 60.097169551840246,
+  "lowest_hz": 59.95554319405015,
+  "highest_hz": 60.09588794483322,
   "worst_rocof": 0.15467927530856687,
   "unserved_kwh": 0.0,
   "backup_kwh": 0.0,
@@ -12,11 +12,11 @@
   "cut": {},
   "dc_paused_min": 0.0,
   "dc_backup_min": 0.0,
-  "curtailed_kwh": 56896.020862944766,
-  "ramped_mw": 117.61048578874835,
-  "dumped_mwh": 16.818733983505645,
-  "nuclear_min": 25.51135113106185,
-  "nuclear_max": 29.57963755161753,
+  "curtailed_kwh": 56847.34303162032,
+  "ramped_mw": 11.48548509237565,
+  "dumped_mwh": 16.67040666371694,
+  "nuclear_min": 25.511351123362083,
+  "nuclear_max": 30.633888255813794,
   "modules": 2,
   "breaks": {
    "frequency_s": 0.0,
@@ -25,20 +25,20 @@
    "blackout": false
   },
   "break_total": 0.0,
-  "decisions": 28
+  "decisions": 24
  },
  "decisions": [
-  "03:29:25 steam bypass below the reactor's floor: 2.1 MW (no rooftop solar left to curtail)",
-  "06:43:53 steam bypass below the reactor's floor ended after 193 min (peak 2.4 MW, 2.95 MWh)",
-  "06:47:38 curtailing rooftop solar: 0.1 MW (battery charging, reactor at its 28.2 MW floor)",
-  "06:47:38 steam bypass below the reactor's floor: 0.5 MW (no rooftop solar left to curtail)",
-  "07:05:36 steam bypass below the reactor's floor ended after 17 min (peak 0.8 MW, 0.06 MWh)",
-  "07:05:39 curtailing rooftop solar ended after 17 min (peak 0.1 MW, 0.02 MWh)",
-  "07:05:47 curtailing rooftop solar: 0.1 MW (battery charging, reactor at its 28.2 MW floor)",
-  "07:06:23 steam bypass below the reactor's floor: 0.6 MW (no rooftop solar left to curtail)",
-  "07:09:33 curtailing rooftop solar ended after 3 min (peak 0.1 MW, 0.01 MWh)",
-  "07:09:33 steam bypass below the reactor's floor ended after 2 min (peak 0.8 MW, 0.01 MWh)",
-  "07:09:54 curtailing rooftop solar: 0.1 MW (battery charging, reactor at its 28.2 MW floor)",
-  "... 14 more in the full log"
+  "03:31:03 steam bypass below the reactor's floor: 1.9 MW (no rooftop solar left to curtail)",
+  "06:13:06 steam bypass below the reactor's floor ended after 161 min (peak 2.8 MW, 2.88 MWh)",
+  "06:13:23 steam bypass below the reactor's floor: 0.8 MW (no rooftop solar left to curtail)",
+  "06:37:04 steam bypass below the reactor's floor ended after 23 min (peak 1.7 MW, 0.09 MWh)",
+  "06:37:23 steam bypass below the reactor's floor: 0.6 MW (no rooftop solar left to curtail)",
+  "06:43:53 steam bypass below the reactor's floor ended after 6 min (peak 1.6 MW, 0.03 MWh)",
+  "06:48:20 curtailing rooftop solar: 0.1 MW (battery charging, reactor at its 28.2 MW floor)",
+  "06:49:41 steam bypass below the reactor's floor: 1.0 MW (no rooftop solar left to curtail)",
+  "07:05:53 curtailing rooftop solar ended after 17 min (peak 0.1 MW, 0.01 MWh)",
+  "07:05:53 steam bypass below the reactor's floor ended after 15 min (peak 1.5 MW, 0.04 MWh)",
+  "07:06:30 curtailing rooftop solar: 0.1 MW (battery charging, reactor at its 28.2 MW floor)",
+  "... 10 more in the full log"
  ]
 }

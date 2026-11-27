@@ -13,6 +13,8 @@ datasheet table:
                 planner's rule), and the surplus below the running modules'
                 floor that the battery soaks up first and curtailment (or
                 steam bypass) ends. With a what-if: one module + the battery
+  2b. WASTE     2024 next to LIVE 2026, hour by hour with the brain's rules: hours
+                below the running floor, MWh curtailed, MWh of steam dumped
   3. BATTERY    the configured 10 MW / 20 MWh against the 2024 forecast misses
                 (the brain's saved forecaster) and against the midday surplus
   4. FLYWHEELS  the flywheels alone hold the first second of the biggest
@@ -75,7 +77,8 @@ def live_year_demand(year: int = LIVE_YEAR) -> pd.DataFrame:
     table = in_year(weather.assign(per_house_kw=predicted["per_house_kw"], business_kw=predicted["business_kw"]), year)
     dc = data_center.power_kw(table["temp_c"].to_numpy(), data_center.it_capacity_kw(year))["total_kw"]
     return pd.DataFrame({"houses_kw": table["per_house_kw"] * DATASET_HOUSES, "business_kw": table["business_kw"],
-                         "data_center_kw": dc, "temp_c": table["temp_c"]}, index=table.index)
+                         "data_center_kw": dc, "temp_c": table["temp_c"], "solar_w_m2": table["solar_w_m2"]},
+                        index=table.index)
 
 
 def reactor(dataset: pd.DataFrame, live: pd.DataFrame, sheets: dict) -> dict:
@@ -149,6 +152,74 @@ def modules_per_day(log: pd.DataFrame, sheets: dict, brain: dict) -> dict:
     print("     at night (no solar) the only way down is steam bypass: wasted heat")
     return {"one_days": one_days, "surplus_mwh": float(surplus.sum()), "old_surplus_mwh": float(old_surplus.sum()),
             "whatif_days": int(one_plus_battery.sum()), "whatif_surplus_mwh": float(whatif_surplus.sum())}
+
+
+def waste_year(need_mw: np.ndarray, solar_mw: np.ndarray, days: np.ndarray, sheets: dict, brain: dict) -> dict:
+    """One year, HOUR BY HOUR, with the brain's rules and a perfect forecast:
+      - modules: one on days whose peak x (1 + one_module_margin) fits in one module;
+      - below the running floor, the battery soaks up the surplus (up to 80 %,
+        rating 10 MW, charging efficiency); the rest is curtailed rooftop solar
+        (at most that hour's solar); what is still left is steam dumped;
+      - above the floor, a battery above its rest band gives its extra back
+        (at most half its rating, like the dispatcher), trimming the reactor.
+    An ESTIMATE: hourly averages, no second-by-second physics."""
+    nuc, bat = sheets["nuclear_plant"], sheets["battery"]
+    rules = brain["controller"]["battery"]
+    module = float(nuc["module_rated_mw"])
+    floor_one = module * float(nuc["min_fraction"])
+    margin = 1.0 + float(brain["controller"]["planner"]["one_module_margin"])
+    cap, power = float(bat["energy_mwh"]), float(bat["power_mw"])
+    eta = math.sqrt(float(bat["round_trip_efficiency"]))
+    ceiling, rest_high = float(rules["normal_ceiling"]) * cap, float(rules["rest_band"][1]) * cap
+    frame = pd.DataFrame({"day": days, "need": need_mw, "solar": solar_mw})
+    peaks = frame.groupby("day")["need"].transform("max").to_numpy()
+    running = np.clip(np.ceil(peaks * margin / module), 1, int(nuc["modules"]))
+    floor = running * floor_one
+    stored = float(bat["initial_soc"]) * cap
+    curtailed = dumped = 0.0
+    for need, sun, low in zip(need_mw, solar_mw, floor):
+        surplus = low - need
+        if surplus > 0:
+            soak = min(surplus, power, (ceiling - stored) / eta)
+            stored += soak * eta
+            rest = surplus - soak
+            cut = min(rest, sun)
+            curtailed += cut
+            dumped += rest - cut
+        elif stored > rest_high:
+            give = min(stored - rest_high, 0.5 * power, need - low)     # never pushing the reactor below its floor
+            stored -= give / eta
+    one_days = int(pd.Series(running, index=days).groupby(level=0).first().eq(1).sum())
+    return {"hours_below": int((floor > need_mw).sum()), "hours": len(need_mw), "curtailed": curtailed,
+            "dumped": dumped, "one_days": one_days, "days": int(pd.Series(days).nunique())}
+
+
+def waste(log: pd.DataFrame, live: pd.DataFrame, sheets: dict, brain: dict) -> dict:
+    """2024 (recorded) next to LIVE 2026 (the weather LSTM's year), the same rules."""
+    in_2024 = log["local_time"].str[:4] == "2024"
+    y2024 = log[in_2024]
+    r2024 = waste_year((y2024["nuclear_needed_kw"] / 1000).to_numpy(), (y2024["rooftop_solar_kw"] / 1000).to_numpy(),
+                       y2024["local_time"].str[:10].to_numpy(), sheets, brain)
+    # LIVE 2026's rooftop solar from its sunlight. # ASSUMPTION: the same kW per W/m2 as 2024's
+    # fleet (a least-squares fit through zero); WHY not the engine hour by hour: ~45 ms x 8,760 hours.
+    k = float((y2024["rooftop_solar_kw"] * y2024["solar_w_m2"]).sum() / (y2024["solar_w_m2"] ** 2).sum()) / 1000
+    solar = live["solar_w_m2"].to_numpy() * k
+    total = live[["houses_kw", "business_kw", "data_center_kw"]].sum(axis=1).to_numpy() / 1000
+    days = live.index.tz_convert("America/Chicago").strftime("%Y-%m-%d").to_numpy()
+    r2026 = waste_year(total - solar, solar, days, sheets, brain)
+    section("2b. WASTE: 2024 next to LIVE 2026, hour by hour with the brain's rules (an estimate)")
+    print(f"  {'':<34} {'2024 (recorded)':>22} {'LIVE 2026 (LSTM)':>22}")
+    rows = [("hours below the running floor", lambda r: f"{r['hours_below']:,} of {r['hours']:,} ({r['hours_below'] / r['hours']:.0%})"),
+            ("rooftop solar curtailed (MWh)", lambda r: f"{r['curtailed']:,.0f}"),
+            ("steam dumped (MWh)", lambda r: f"{r['dumped']:,.0f}"),
+            ("curtailed + dumped (MWh)", lambda r: f"{r['curtailed'] + r['dumped']:,.0f}"),
+            ("one-module days", lambda r: f"{r['one_days']} of {r['days']}")]
+    for label, show in rows:
+        print(f"  {label:<34} {show(r2024):>22} {show(r2026):>22}")
+    print(f"  (LIVE 2026's rooftop solar = its sunlight x {k * 1000:.2f} kW per W/m2, 2024's fleet ratio)")
+    print("  WHY 2026 wastes less: 30 MW of servers lift the need above two modules' 28.2 MW floor most hours;")
+    print("  the plant was sized for 2026, so 2024 is the year it is too big for")
+    return {"2024": r2024, "2026": r2026}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -326,6 +397,7 @@ def main() -> int:
     live = live_year_demand()
     reactor(dataset, live, sheets)
     modules_per_day(log, sheets, brain)
+    waste(log, live, sheets, brain)
     battery(load_meter_log(brain), load_weather_forecast(brain), sheets, brain)
     flywheels(dataset, live, log, sheets)
     trips(dataset, log, sheets, brain)

@@ -70,17 +70,28 @@ def nuclear_items(grid) -> list[tuple[str, str]]:
     ]
 
 
+def bank_power_words(power_mw: float, standby_loss_mw: float) -> str:
+    """A bank's power in words, + = absorbing (spinning up), as an operator reads it.
+    A bank drawing just its standby loss isn't spinning up: it is HOLDING its speed."""
+    absorbing = -power_mw
+    if abs(absorbing - standby_loss_mw) <= max(0.25 * standby_loss_mw, 0.01):
+        return f"holding speed (standby loss {standby_loss_mw:.2f} MW)"
+    if absorbing > 0.005:
+        return f"{absorbing:+.2f} MW absorbing"
+    if absorbing < -0.005:
+        return f"{absorbing:+.2f} MW releasing"
+    return "idle"
+
+
 def flywheel_items(grid) -> list[tuple[str, str]]:
     items = []
     for bank in grid.status.flywheels:
         bank_obj = grid.equipment.flywheels.bank(bank.name)
         rad_s = bank.rpm * 2 * math.pi / 60
-        # WHY minus: on screen + means ABSORBING (spinning up), the way an operator reads a flywheel.
-        power = -bank.power_mw
-        word = "absorbing" if power > 0.005 else "releasing" if power < -0.005 else "idle"
         items.append((BANK_TITLES.get(bank.name, bank.name),
                       f"{bank.speed * 100:.1f} % of max  ·  {bank.rpm:,.0f} rpm  ·  {rad_s:,.0f} rad/s  ·  "
-                      f"{bank_obj.usable_mwh:.2f} MWh usable  ·  {power:+.2f} MW {word}  ·  {grid.bank_state(bank.name)}"))
+                      f"{bank_obj.usable_mwh:.2f} MWh usable  ·  {bank_power_words(bank.power_mw, bank_obj.loss_mw)}  ·  "
+                      f"{grid.bank_state(bank.name)}"))
     return items
 
 

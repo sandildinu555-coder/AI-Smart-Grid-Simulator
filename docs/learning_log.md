@@ -204,3 +204,12 @@ return float(cop) if cop.ndim == 0 else cop          # 9
 - **Never skip physics to keep up.** At high speeds the app can't simulate every second in real time. Skipping seconds would hide the very dips the brain is there to catch, so the clock waits for the grid instead ("brain-limited speed").
 - **Sources = demand, up to the spinning mass.** Every second, what the sources give minus what the town draws is exactly the swing equation's imbalance: the energy the spinning mass gives or takes. It averages a few tens of kW on a 30 MW town.
 - **A system must start cold.** On 1 Jan 2022 the forecaster has no week of history. A planner that can only forecast would crash; one that plans flat at what it measures, and lets feedback do the rest, keeps the lights on until the forecaster can take over.
+
+## Stage 6C: no surplus parking, the lead's band, standby losses from the grid
+
+**What I learned:**
+- **Look at a whole day, not just the events.** The stress tests passed, but one ordinary day in the Graphs tab showed the reactor making 2 MW extra at the peak to charge a nearly full battery, and the lead flywheel drifting to 85 %.
+- **A hidden leak: who pays for "standing still".** A flywheel holding its speed still draws ~2 % of its rating. Paying that from the battery meant grid → battery → flywheel, losing 12 % all day. The grid pays it directly now.
+- **A cap on a noisy signal makes a noisy actuator.** Capping the reactor at this second's need made it chase every 1 % meter wiggle (4x more movement). Cap the smooth target instead, and let the fast storage take the wiggles.
+- **Count everything once.** Adding the holding loss to the reactor's target AND letting the forecast-miss correction learn it too drifted the setpoint 0.5 MW high. Each correction must leave out what another already adds.
+- **Size for the year you build for.** The 2026-sized plant wastes ~17,700 MWh in 2024 (hourly estimate) and nothing in LIVE 2026.

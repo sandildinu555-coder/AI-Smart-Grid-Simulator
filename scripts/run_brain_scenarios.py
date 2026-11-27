@@ -175,7 +175,7 @@ class Recorder:
     def __init__(self, seconds: int, banks: list[str]):
         self.rows = {name: np.full(seconds, np.nan) for name in
                      ("hz", "nuclear", "setpoint", "battery", "soc", "net_load", "curtailed", "open",
-                      "nuclear_floor", "nuclear_max")}
+                      "nuclear_floor", "nuclear_max", "grid_off")}
         self.speeds = {bank: np.full(seconds, np.nan) for bank in banks}
         self.dc_mode = np.empty(seconds, dtype=object)
         self.k = 0
@@ -188,6 +188,8 @@ class Recorder:
         r["net_load"][k] = sum(meters.area_kw.values()) / 1000.0
         r["curtailed"][k] = status.curtailed_kw / 1000.0
         r["open"][k] = sum(not closed for closed in status.breakers_closed.values())
+        # The grid is OFF once every breaker is open (the last resort's orderly switch-off) or it collapsed.
+        r["grid_off"][k] = float(status.blackout or not any(status.breakers_closed.values()))
         r["nuclear_floor"][k], r["nuclear_max"][k] = equipment.plant.min_mw, equipment.plant.online_rated_mw
         for bank in status.flywheels:
             self.speeds[bank.name][k] = bank.speed
@@ -327,7 +329,12 @@ def plot_scenario(path: Path, sc: Scenario, rec: Recorder, start, k_event, sheet
     ax.axhspan(*bands["normal_band"], color=GRID, alpha=0.7, lw=0)
     for edge in bands["safe_band"]:
         ax.axhline(edge, color=MUTED, lw=0.8, ls="--")
-    ax.plot(times, rec.rows["hz"][:n], color=BLUE, lw=1.0)
+    # WHY blank after the switch-off: a de-energised grid has no frequency to draw.
+    hz = np.where(rec.rows["grid_off"][:n] > 0, np.nan, rec.rows["hz"][:n])
+    ax.plot(times, hz, color=BLUE, lw=1.0)
+    if np.nanmax(rec.rows["grid_off"][:n]) > 0:
+        off = times[int(np.argmax(rec.rows["grid_off"][:n] > 0))]
+        ax.text(off, bands["safe_band"][0], " grid switched off: no frequency", fontsize=7.5, color=INK_2, va="bottom")
     ax.set_ylabel("Hz")
     ax.set_title("Frequency  (shaded: normal band; dashed: the safe band, a safety limit)", loc="left")
 
