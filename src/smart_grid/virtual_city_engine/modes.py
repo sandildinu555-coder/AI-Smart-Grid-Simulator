@@ -8,13 +8,17 @@ REPLAY    The recorded Houston hours (the Dream City dataset): real weather,
 LIVE      Starts at the laptop's clock, now. The weather is a generated year
           (the weather LSTM by default; analog days with --generator analog),
           the electricity comes from the demand model (houses + businesses)
-          and the data center's formula. The sliders override the weather
-          until RESET TO REALISTIC.
+          and the data center's formula.
 SCENARIO  Coming soon (the button is shown, disabled).
 
-ModeController owns the simulation clock and turns the sliders into engine
-overrides, so the whole mode logic is engine side and testable without a
-window. The app only draws and forwards clicks. Engine side: never imports Pygame.
+Neither mode has weather sliders any more (Stage 7A). WHY: you can't change
+the weather of a running grid. The real city always runs on its own weather;
+"what if it were cloudier?" is asked on a COPY of the world, from the Graphs
+tab's CONTROLS window (Stage 7B), and never reaches this engine.
+
+ModeController owns the simulation clock, so the whole mode logic is engine
+side and testable without a window. The app only draws and forwards clicks.
+Engine side: never imports Pygame.
 """
 
 from __future__ import annotations
@@ -22,18 +26,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from smart_grid.core.clock import SimulationClock, short_zone_name
-from smart_grid.core.conditions import cloud_percent, rain_mm_h, temperature_c, wind_m_s
 from smart_grid.virtual_city_engine.weather_generator import GeneratedWeather, load_weather_generator
 
 REPLAY, LIVE, SCENARIO = "replay", "live", "scenario"
 GENERATOR_NAMES = {"lstm": "LSTM", "analog": "analog days"}
-
-# Each slider as an engine override: (slider 0..100 -> real units, rounding step).
-# Rounded so dragging a slider doesn't recompute the city for every pixel.
-SLIDER_UNITS = {"temperature": (temperature_c, 0.5), "cloud": (cloud_percent, 1.0),
-                "rain": (rain_mm_h, 0.1), "wind": (wind_m_s, 0.5)}
-
-JUMP_SECONDS = 3 * 3600      # a clock jump bigger than this restarts an override at the new hour
 
 
 def day_text(moment) -> str:
@@ -42,10 +38,10 @@ def day_text(moment) -> str:
 
 
 class ModeController:
-    """Which mode the app is in, its clock, and the sliders as engine overrides.
+    """Which mode the app is in, and its clock.
 
     engine          a VirtualCityEngine (starts in replay mode)
-    live            the LiveWeather the app draws (its .controls are the sliders)
+    live            the LiveWeather the app draws (it follows the engine's weather)
     replay_start    where REPLAY starts: an aware datetime (config simulation.replay_start)
     generator_kind  LIVE's weather: "lstm" (default) or "analog"
     generator       a ready GeneratedWeather to use instead of loading one (tests)
@@ -66,8 +62,6 @@ class ModeController:
         self.clock = SimulationClock(replay_start, engine.site.timezone)
         self.mode = None
         self.notice = None            # a message for the footer (e.g. a missing model), or None
-        self._applied = {}            # slider name -> the override value the engine has now
-        self._last_utc = None
         self.start_replay()
 
     # ------------------------------------------------------------------ switching mode
@@ -77,9 +71,9 @@ class ModeController:
         return GENERATOR_NAMES[self.generator_kind]
 
     def start_replay(self):
-        """REPLAY from the first recorded hour, inside the data, sliders cleared."""
+        """REPLAY from the first recorded hour, inside the data, on the recorded weather."""
         self.engine.set_mode("replay")
-        self.reset_to_realistic()
+        self._real_weather_only()
         replay = self.engine.replay
         self.clock.restart(self.replay_start, earliest=replay.first_hour_utc, latest=replay.last_moment_utc)
         self.live.base = self.engine.base_weather()
@@ -107,9 +101,9 @@ class ModeController:
         self.engine.use_generator(self.generator)
         self._prepare_year(now)
         self.engine.set_mode("generate")
-        self.reset_to_realistic()
+        self._real_weather_only()
         self.clock.restart(now)                       # no earliest / latest: today has no end of data
-        self.live.base = self.engine.base_weather()   # AUTO sliders follow the generated weather
+        self.live.base = self.engine.base_weather()   # the drawn weather follows the generated year
         self.mode = LIVE
         self.notice = None
         return True
@@ -124,42 +118,21 @@ class ModeController:
     # ------------------------------------------------------------------ every frame
 
     def update(self, real_seconds):
-        """Advance the clock and keep the engine's overrides equal to the sliders.
-        Returns the moment now (UTC)."""
+        """Advance the clock. Returns the moment now (UTC)."""
         self.clock.update(real_seconds)
         now_utc = self.clock.now_utc
         if self.mode == LIVE:
             self._prepare_year(now_utc)          # the clock may have run into a new year
-        self.sync_overrides(now_utc)
         return now_utc
 
-    def sync_overrides(self, now_utc):
-        """Each slider not on AUTO becomes an engine override (real units, rounded).
-        A big jump in time restarts the override at the new hour."""
-        jumped = self._last_utc is not None and abs((now_utc - self._last_utc).total_seconds()) > JUMP_SECONDS
-        self._last_utc = now_utc
-        for name, (convert, step) in SLIDER_UNITS.items():
-            slider = getattr(self.live.controls, name)
-            value = None if slider is None else round(convert(slider) / step) * step
-            if jumped and value is not None:
-                self.engine.set_override(name, None)
-                self._applied.pop(name, None)
-            if self._applied.get(name, "unset") != value:
-                self.engine.set_override(name, value, since_utc=now_utc)
-                self._applied[name] = value
-
-    def reset_to_realistic(self):
-        """Every slider back to AUTO and every engine override gone (RESET TO REALISTIC)."""
+    def _real_weather_only(self):
+        """No weather override on the real city, and the drawn weather on AUTO.
+        WHY on every mode change: the real grid must run on its own weather only;
+        a what-if changes a copy (control_room/what_if.py), never this engine."""
         self.live.controls.reset()
         self.engine.clear_overrides()
-        self._applied.clear()
 
     # ------------------------------------------------------------------ what the app shows
-
-    @property
-    def shows_sliders(self):
-        """Only LIVE has weather sliders: REPLAY is a recording."""
-        return self.mode == LIVE
 
     @property
     def end_of_data(self):

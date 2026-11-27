@@ -78,6 +78,9 @@ battery:
                                # normal floor 30 %, avoid > 80 %) are in config/brain.yaml
   initial_soc: 0.55            # the middle of the brain's rest band
   response_time_constant_s: 0.2   # ASSUMPTION: the inverter reaches ~63 % of a new setpoint in 0.2 s
+  dc_bus_v: 1000.0             # ASSUMPTION: the battery's DC bus runs at 1,000 V (utility-scale lithium-ion
+                               # racks are 1,000-1,500 V DC). Used only to show its CURRENT on the Graphs tab:
+                               # I = P / V, so 10 MW = 10 kA
 
 # ─────────────────────────────────────────────────────────────────────────────
 # The flywheels (grid_assets/flywheels.py): seconds. All banks spin all the time.
@@ -155,3 +158,17 @@ app:
   restart_after_jump_h: 2.0    # a clock jump of more than 2 h (or backwards) starts the grid afresh
                                # there instead of simulating every second in between
   history_hours: 24            # the Graphs tab shows the last 24 simulated hours, one point a minute
+  snapshot_every_min: 15       # the live grid saves a copy of itself (equipment, brain, meters) every 15
+                               # simulated minutes, so a what-if can start ~24 h back (Stage 7B). ~10 ms each
+  what_if_step_s: 30.0         # ASSUMPTION: the what-if's time step. WHY 30 s: re-running 24 h at the real
+                               # grid's 1 s / 0.1 s detail takes ~3 min on a laptop (2.1 ms per simulated
+                               # second); the brain deciding every 30 s instead of every second moved the
+                               # nuclear output by 0.54 MW on average on an 8 h day (60 s: 0.67 MW, and the
+                               # battery drifted 7.7 % points), and 2,880 steps fit in ~5 s. The fast loop
+                               # (flywheels + frequency, ~0.1 s) is taken at its settled value
+                               # (GridEquipment.coarse_step)
+  what_if_budget_fraction: 0.7 # ASSUMPTION: while a what-if catches up, it may use 70 % of each frame
+                               # (the window keeps drawing its progress bar)
+  forecast_error_colours_mw: [1.0, 3.0]   # ASSUMPTION: the Control Panel shows the brain's hourly forecast
+                               # error green below 1 MW, yellow below 3 MW, red above. WHY: the chosen
+                               # forecaster's 2024 test error is 0.69 MW (docs/forecast_report.md)

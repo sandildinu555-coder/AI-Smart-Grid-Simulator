@@ -44,6 +44,15 @@ def test_live_mode_runs_on_the_weather_lstm():
 
 
 @pytest.mark.skipif(not DATASET_CSV.exists(), reason="build the dataset first: python scripts/build_dataset.py")
+def test_the_control_panel_and_the_whole_graphs_page_draw(tmp_path):
+    for view in ("control", "graphs"):
+        page = tmp_path / f"{view}.png"
+        result = run_app("--view", view, "--start", "2024-04-10 08:00", "--warmup", "0.2", "--graphs-page", str(page))
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert page.exists()
+
+
+@pytest.mark.skipif(not DATASET_CSV.exists(), reason="build the dataset first: python scripts/build_dataset.py")
 def test_the_inspector_draws_a_house_tile_and_the_data_center():
     for building in ("homes_09", "data_center"):
         result = run_app("--select", building, "--start", "2024-06-08 13:00")

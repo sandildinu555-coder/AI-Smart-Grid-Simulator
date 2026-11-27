@@ -14,9 +14,14 @@ speed), the clock slows itself down and the screen says "brain-limited speed".
 
 Two modes (Control Panel tab; smart_grid/virtual_city_engine/modes.py):
   REPLAY  (the default) recorded Houston data, 1 Jan 2022 - 31 Dec 2024
-  LIVE    from the laptop's clock now, on LSTM weather; the sliders become
-          engine overrides, so demand, solar and the data center react
+  LIVE    from the laptop's clock now, on LSTM weather
 SCENARIO is shown but "coming soon". Time is controlled only from the Control Panel tab.
+Neither mode has weather sliders: the real city runs on its own weather. The
+Control Panel reads out the weather, the brain's forecast, today's energy and
+the plan; the Graphs tab is one scrollable page of the last 24 simulated hours.
+Its CONTROLS button opens the what-if window: APPLY re-runs those 24 hours on a
+COPY of the world and the brain with other weather (control_room/what_if.py);
+the graphs then show only the what-if until RESET TO REAL VALUES.
 """
 
 import argparse
@@ -34,14 +39,16 @@ from smart_grid.core.site import load_replay_start, load_site
 from smart_grid.core.sky import SkyModel
 from smart_grid.control_room.brain_feed import LiveFeed, replay_data
 from smart_grid.control_room.live_grid import LiveGrid
+from smart_grid.control_room.what_if import WhatIfGrid
 from smart_grid.grid_brain.brain_data import load_brain_config
 from smart_grid.virtual_city_engine.engine import VirtualCityEngine
 from smart_grid.virtual_city_engine.modes import LIVE, ModeController
 from ui.city_view import CityView
 from ui.control_panel import ControlPanel
+from ui.controls_window import ControlsWindow
 from ui.graphs import GraphsView
 from ui.grid_panels import draw_battery_bar, draw_grid_panel, equipment_items, frequency_state, MODE_COLOUR
-from ui.lighting import Lighting
+from ui.lighting import lighting_for
 from ui.sky_panel import SkyPanel, draw_compass
 from ui.weather_fx import CloudShadows, Precipitation
 
@@ -50,6 +57,8 @@ WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 800
 FPS = 60
 MAX_FRAME_SECONDS = 0.25     # one frame never moves the clock by more than this much real time
+CATCH_UP_FRAME_S = 0.3       # while a what-if re-runs 24 h, each frame gives it this much time x its
+                             # budget fraction (config/grid.yaml app.what_if_budget_fraction)
 NOMINAL_FREQUENCY_HZ = 60.0
 
 DRAG_THRESHOLD = 5           # pixels a press must move before it counts as a drag
@@ -197,8 +206,20 @@ def draw_inspector(screen, title_font, font, building, state, engine, tile_sun, 
                          grid, font)
 
 
+def parse_controls(spec):
+    """'cloud=80,dtemp=+8,rain=5,snow=2,wind=10' -> {name: (value, is_offset)} (developer option).
+    temp=-3 sets -3 C; dtemp=+8 means 8 C warmer than the real temperature now."""
+    names = {"temp": "temperature", "dtemp": "temperature", "cloud": "cloud", "wind": "wind", "rain": "rain",
+             "snow": "snow"}
+    chosen = {}
+    for part in filter(None, (spec or "").split(",")):
+        key, value = (text.strip() for text in part.split("="))
+        chosen[names[key]] = (float(value), key == "dtemp")
+    return chosen
+
+
 def main(max_frames=None, screenshot=None, view="city", select=None, start=None, mode="replay",
-         generator="lstm", warmup_hours=0.0):
+         generator="lstm", warmup_hours=0.0, graphs_page=None, controls=None, apply=False):
     """Run the app.
 
     max_frames  stop after that many frames (start-up checks)
@@ -212,6 +233,10 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
     generator   LIVE's weather: "lstm" (the default) or "analog" (analog days, for comparisons)
     warmup_hours developer option: before the window opens, run the grid this many simulated
                 hours from the start (as fast as it can), so the Graphs tab has a history
+    graphs_page save the WHOLE Graphs page (every row, not just the visible part) to this file
+    controls    developer option: open the CONTROLS window with these sliders moved, e.g.
+                "cloud=80,dtemp=+8" (dtemp: a change from the real temperature; temp: a value)
+    apply       with controls: press APPLY at once (the what-if re-runs, then the graphs show it)
     """
     # Where and when: Dream City, Houston (config/city.yaml).
     site = load_site()
@@ -289,7 +314,8 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
         return replay_tables
 
     grid = LiveGrid(engine, brain_data_for, brain_config=brain_config)
-    graphs_view = GraphsView(font, small_font)
+    graphs_view = GraphsView(font, small_font, map_font)
+    footer_note, footer_until = None, 0.0       # a short message for the footer (real seconds left)
     if warmup_hours > 0:
         show_busy(f"Running the grid for {warmup_hours:g} simulated hours...")
         begin = simulation_clock.now_utc
@@ -304,6 +330,19 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
     control_panel = ControlPanel(font, small_font, map_font)
     cloud_shadows = CloudShadows()
     precipitation = Precipitation()
+    # THE WHAT-IF: the CONTROLS window (on top of the Graphs tab) and the copy it starts.
+    controls_window = ControlsWindow(font, small_font, map_font, city_view, weather)
+    what_if = None
+    pending_controls = parse_controls(controls) if controls else None
+    conditions = None
+
+    def start_what_if(chosen):
+        """APPLY: a copy of the world + the brain re-runs the last 24 h with the chosen weather."""
+        if not chosen.changed:
+            controls_window.close()
+            return None
+        controls_window.busy = True
+        return WhatIfGrid(grid, chosen, grid.t)
     sun_paths = {}
 
     # Navigation tabs
@@ -385,9 +424,37 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
                 running = False
                 continue
 
-            # The Control Panel's own buttons and sliders come first.
+            # The CONTROLS window sits on top of everything while it is open.
+            if controls_window.is_open:
+                action = controls_window.handle_event(event, what_if is not None)
+                if action == "cancel":
+                    controls_window.close()
+                elif action == "reset":
+                    what_if = None                # the graphs show the real simulation again
+                elif isinstance(action, tuple):
+                    what_if = start_what_if(action[1])
+                if action is not None:
+                    continue
+
+            # The Control Panel's own buttons come first.
             if current_view == "control" and control_panel.handle_event(event, modes):
                 continue
+
+            # The Graphs page: scrolling, and the CONTROLS button (the what-if window: Stage 7B).
+            if current_view == "graphs":
+                used = graphs_view.handle_event(event)
+                if used == "controls" and conditions is not None:
+                    # WHY now: the what-if needs the demand model (~3 s to load); load it while the
+                    # sliders are being chosen, not after APPLY (the re-run must take ~5 s).
+                    if engine._demand_model is None:
+                        show_busy("Loading the demand model for the what-if weather...")
+                        engine.demand_model
+                    controls_window.open(conditions, engine.base_weather(), simulation_clock.now_utc,
+                                         what_if.chosen if what_if is not None else None)
+                elif used == "reset":
+                    what_if = None
+                if used:
+                    continue
 
             if event.type == pygame.WINDOWFOCUSLOST:
                 stop_dragging()
@@ -484,8 +551,29 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
             simulation_clock.jump_to(grid.t.to_pydatetime())
             now_utc = simulation_clock.now_utc
 
-        # The weather right now: the engine's hour (recorded or generated) plus the sliders.
+        # The what-if copy: catch up with the real grid (a progress bar), then follow it.
+        # A real restart (a mode change, RESET, a jump) ends it: it no longer belongs to this grid.
+        if what_if is not None:
+            if what_if.stale:
+                what_if = None
+                controls_window.close()
+                footer_note, footer_until = "The what-if ended: the real grid started again.", 4.0
+            else:
+                catching_up = not what_if.caught_up
+                what_if.advance(grid.t, frame_seconds=CATCH_UP_FRAME_S if catching_up else max(real_seconds, 1.0 / FPS))
+                if catching_up and what_if.caught_up:
+                    controls_window.close()
+
+        # The weather right now: the engine's hour (recorded or generated).
         conditions = live.step(now_utc)
+        if pending_controls is not None:
+            # Developer option (--controls): open the window with these sliders, maybe APPLY at once.
+            controls_window.open(conditions, engine.base_weather(), now_utc)
+            for name, (value, offset) in pending_controls.items():
+                controls_window.set_value(name, conditions.air_temperature_c + value if offset else value)
+            if apply:
+                what_if = start_what_if(controls_window.chosen())
+            pending_controls = None
         moon = moon_state(now_utc, site)
 
         # Passing clouds: which house tiles are in a cloud's shadow.
@@ -501,30 +589,8 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
         state = engine.state_at(now_utc)
 
         # Light the city as a sunny spot; on a partly cloudy day the moving
-        # cloud shadows are drawn over it (ui/weather_fx.py).
-        if partly_cloudy:
-            cos_z = max(np.cos(np.radians(conditions.sun.apparent_zenith)), 0.0)
-            surface_dni = conditions.dni_sun
-            surface_ghi = conditions.dhi + surface_dni * cos_z
-        else:
-            surface_dni, surface_ghi = conditions.dni, conditions.ghi
-
-        lighting = Lighting(
-            sun_elevation=conditions.sun.elevation,
-            sun_azimuth=conditions.sun.azimuth,
-            ghi=surface_ghi,
-            dni=surface_dni,
-            dhi=conditions.dhi,
-            mean_ghi=conditions.ghi,
-            moon_elevation=moon.elevation,
-            moon_illumination=moon.illumination,
-            local_hour=simulation_clock.hour,
-            cloud_fraction=conditions.cloud_fraction,
-            snow_cover=conditions.ground_snow_cover,
-            panel_snow=conditions.panel_snow,
-            wetness=conditions.wetness,
-            storm=min(1.0, conditions.precip_mm_h / 15.0),
-        )
+        # cloud shadows are drawn over it (ui/weather_fx.py, ui/lighting.lighting_for).
+        lighting = lighting_for(conditions, moon, simulation_clock.hour)
 
         today = conditions.local.date()
         if today not in sun_paths:
@@ -652,13 +718,23 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
             control_panel.draw(screen, modes, conditions, state, engine.fleet, grid)
 
         else:
-            graphs_view.draw(screen, content_rectangle.inflate(-20, -20), grid, site.timezone)
+            # While a what-if is active (and caught up) the graphs show ONLY its numbers.
+            showing = what_if if what_if is not None and what_if.caught_up else None
+            banner = (f"WHAT-IF ACTIVE: {showing.chosen.describe()} (graphs only, the real city is unchanged)"
+                      if showing is not None else None)
+            graphs_view.draw(screen, content_rectangle.inflate(-20, -20), showing or grid, site.timezone, banner)
+
+        controls_window.draw(screen, now_utc, moon, simulation_clock.hour, real_seconds, simulation_clock.paused,
+                             what_if.progress if what_if is not None and controls_window.busy else None,
+                             what_if is not None)
 
         # ------------------------------------------
         # Footer and completed frame
         # ------------------------------------------
 
-        notice = modes.notice or ("End of recorded data." if modes.end_of_data else None)
+        footer_until = max(footer_until - real_seconds, 0.0)
+        notice = (modes.notice or ("End of recorded data." if modes.end_of_data else None)
+                  or (footer_note if footer_until > 0 else None))
         if notice:
             draw_text(screen, small_font, notice, (25, 755), (240, 180, 90))
         else:
@@ -676,6 +752,9 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
 
     if screenshot:
         pygame.image.save(screen, screenshot)
+    if graphs_page and len(grid.history) >= 2:
+        shown = what_if if what_if is not None and what_if.caught_up else grid
+        graphs_view.save_page(graphs_page, content_rectangle.inflate(-20, -20).width, shown, site.timezone)
     pygame.quit()
     return 0
 
@@ -694,6 +773,11 @@ if __name__ == "__main__":
     parser.add_argument("--start", help='developer option: open REPLAY at this Houston time, e.g. "2024-07-08 08:00"')
     parser.add_argument("--warmup", type=float, default=0.0,
                         help="developer option: run the grid this many simulated hours before opening (graphs)")
+    parser.add_argument("--graphs-page", help="save the whole Graphs page (every row) to this image file")
+    parser.add_argument("--controls", help='developer option: open the CONTROLS window with these sliders, '
+                                           'e.g. "cloud=80,dtemp=+8,rain=5,snow=2,wind=10"')
+    parser.add_argument("--apply", action="store_true", help="with --controls: press APPLY at once")
     arguments = parser.parse_args()
     sys.exit(main(arguments.frames, arguments.screenshot, arguments.view, arguments.select, arguments.start,
-                  arguments.mode, arguments.generator, arguments.warmup))
+                  arguments.mode, arguments.generator, arguments.warmup, arguments.graphs_page,
+                  arguments.controls, arguments.apply))

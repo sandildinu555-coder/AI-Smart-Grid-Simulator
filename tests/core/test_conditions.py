@@ -101,24 +101,39 @@ def test_rain_brings_clouds(weather):
 
 
 @pytest.mark.parametrize("air, share", [(-3.0, 1.0), (1.0, 0.5), (4.0, 0.0)])
-def test_rain_turns_to_snow_below_freezing(weather, air, share):
+def test_the_snow_slider_falls_as_snow_only_when_cold(weather, air, share):
     live = LiveWeather(weather)
     live.controls.set("temperature", temperature_slider(air))
-    live.controls.set("rain", 30)
+    live.controls.set("snow", slider_for("snow", 3.0))           # 3 cm/h of snow = 3 mm/h of water
     c = live.step(local("2026-01-15 09:00"))
     assert c.snow_share == pytest.approx(share)
+    assert c.precip_mm_h == pytest.approx(3.0)
+    assert c.rain_mm_h == pytest.approx(3.0 * (1 - share))      # too warm: the same water falls as rain
+
+
+def test_rain_and_snow_are_separate_sliders(weather):
+    """Stage 7B: a hand-set rain stays rain, even below freezing (freezing rain);
+    snow comes only from the snow slider."""
+    live = LiveWeather(weather)
+    live.controls.set("temperature", temperature_slider(-3))
+    live.controls.set("rain", 30)
+    c = live.step(local("2026-01-15 09:00"))
+    assert c.snowfall_cm_h == 0.0 and c.rain_mm_h == pytest.approx(rain_mm_h(30))
+    live.controls.set("snow", slider_for("snow", 2.0))
+    both = live.step(local("2026-01-15 09:01"))
+    assert both.rain_mm_h == pytest.approx(rain_mm_h(30)) and both.snowfall_cm_h == pytest.approx(2.0)
 
 
 def test_snow_piles_up_and_melts(weather):
     live = LiveWeather(weather)
     live.controls.set("temperature", temperature_slider(-5))
-    live.controls.set("rain", 20)                  # 2 mm/h of water
+    live.controls.set("snow", slider_for("snow", 2.0))     # 2 cm/h of snow = 2 mm/h of water
     c = run(live, local("2026-01-15 06:00"), hours=3)
     # 3 h x 2 mm/h x 10 (snow-to-liquid ratio) = 60 mm = 6.0 cm
     assert c.ground_snow_cm == pytest.approx(6.0, abs=0.1)
     assert c.ground_snow_cover == 1.0 and c.albedo == pytest.approx(0.65)
 
-    live.controls.set("rain", 0)
+    live.controls.set("snow", 0)
     live.controls.set("temperature", temperature_slider(5))   # +5 C
     later = run(live, local("2026-01-15 09:10"), hours=2)
     # 3 mm per C per day x 5 C x 2 h / 24 h = 1.25 mm of water = 1.25 cm of snow
@@ -128,12 +143,12 @@ def test_snow_piles_up_and_melts(weather):
 def test_heavy_snow_buries_panels_and_sun_slides_it_off(weather):
     live = LiveWeather(weather)
     live.controls.set("temperature", temperature_slider(-2))
-    live.controls.set("rain", 40)                  # 8 mm/h of water = 8.8 cm/h of snow
+    live.controls.set("snow", slider_for("snow", 8.0))     # 8 cm/h of snow
     stormy = run(live, local("2026-01-15 06:00"), hours=2)
     assert stormy.panel_snow == 1.0
 
     # Straight after the storm (08:00): clear and +1 C, so the snow can slide.
-    live.controls.set("rain", 0)
+    live.controls.set("snow", 0)
     live.controls.set("cloud", 0)
     live.controls.set("temperature", temperature_slider(1))
     sunny = run(live, local("2026-01-15 08:05"), hours=55 / 60, step_minutes=5)
@@ -185,7 +200,7 @@ def test_real_hours_keep_their_measured_sunlight(weather):
 def test_time_jump_forgets_built_up_snow(weather):
     live = LiveWeather(weather)
     live.controls.set("temperature", temperature_slider(-14))
-    live.controls.set("rain", 40)
+    live.controls.set("snow", slider_for("snow", 8.0))
     snowy = run(live, local("2026-01-15 06:00"), hours=2)
     assert snowy.ground_snow_cm > 10
     assert live.step(local("2026-07-01 12:00")).ground_snow_cm == 0.0

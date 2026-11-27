@@ -71,6 +71,28 @@ def test_the_history_keeps_one_point_a_minute():
     assert max(history.series["hz_high"]) == pytest.approx(60.01) and min(history.series["hz_low"]) == pytest.approx(60.0)
 
 
+@NEEDS_DATA
+def test_the_graphs_and_the_control_panel_get_their_numbers(replay_engine, replay_tables):
+    """Stage 7A: every Graphs series is recorded, the three demand lines add up to the
+    total, the weather row follows the engine's hour, and today's counters run."""
+    from smart_grid.control_room.live_grid import SERIES
+
+    grid = LiveGrid(replay_engine, lambda t: replay_tables)
+    start = pd.Timestamp("2024-04-10 15:00", tz="UTC")                       # 10:00 in Houston: sunny
+    grid.advance(start)
+    grid.advance(start + pd.Timedelta(minutes=10))
+    s = {name: np.array(values) for name, values in grid.history.series.items()}
+    assert set(s) == set(SERIES) and len(grid.history) >= 9
+    assert np.allclose(s["houses"] + s["utilities"] + s["data_center"], s["demand"])
+    assert np.all(s["nuclear_floor"] <= s["nuclear_rated"])
+    weather = replay_engine.state_at(start).weather
+    assert s["temp_c"][0] == pytest.approx(weather["temp_c"], abs=2.0)
+    assert s["sunlight"].max() > 0 and np.all(s["snow_cm_h"] == 0)            # a warm April morning
+    # Ten minutes of nuclear: about its average output x 1/6 h.
+    assert grid.energy.mwh["nuclear"] == pytest.approx(s["nuclear"].mean() / 6, rel=0.05)
+    assert grid.plan_report().modules_today in (1, 2)
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Keeping up with the clock
 # ═══════════════════════════════════════════════════════════════════════════

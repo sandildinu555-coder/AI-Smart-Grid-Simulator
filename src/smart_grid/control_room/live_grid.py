@@ -15,27 +15,46 @@ where the grid is ("brain-limited speed") instead of skipping physics.
 A jump of the clock (RESET, a mode change, a date picker) starts the grid afresh
 at the new moment: the brain plans that day, the equipment starts in step with it.
 
-It also keeps the last 24 simulated hours, one point a minute, for the Graphs tab.
+It also keeps the last 24 simulated hours, one point a minute, for the Graphs tab,
+and what the Control Panel reports about today (control_room/grid_report.py):
+the energy since midnight and the brain's forecast against the measured need.
+
+SNAPSHOTS (Stage 7B): every 15 simulated minutes it saves a copy of the whole
+grid (equipment, brain, meters, today's counters). A what-if (control_room/
+what_if.py) starts from the copy taken ~24 h ago and re-runs those hours with
+other weather. Taking a copy never changes the grid itself.
 Engine side: never imports Pygame. The wiring: it imports both the world and the
 brain, and passes only grid_interface messages between them.
 """
 
 from __future__ import annotations
 
+import copy
 import time
 from collections import deque
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
 from smart_grid.control_room.city_signal import CitySignal
+from smart_grid.control_room.grid_report import EnergyToday, ForecastCheck, plan_report
 from smart_grid.core.grid_interface import Command
 
 SECOND = pd.Timedelta(seconds=1)
 
-# The Graphs tab's series, one value per simulated minute.
-SERIES = ("hz", "hz_low", "hz_high", "nuclear", "solar", "battery", "flywheels", "backup", "demand", "data_center",
-          "soc", "speed_lead", "speed_reserve_1", "speed_reserve_2")
+# The Graphs tab's series, one value per simulated minute (MW unless named otherwise).
+SERIES = (
+    "hz", "hz_low", "hz_high",                                          # frequency (Hz)
+    "nuclear", "solar", "battery", "flywheels", "backup",               # sources (battery + = discharging)
+    "demand", "houses", "utilities", "data_center",                     # what the town draws from the grid
+    "nuclear_setpoint", "nuclear_floor", "nuclear_rated",               # the brain's request, the plant's limits
+    "curtailed",                                                        # rooftop solar switched off
+    "soc", "speed_lead", "speed_reserve_1", "speed_reserve_2",          # storage (fractions)
+    "temp_c", "cloud_pct", "sunlight", "rain_mm_h", "snow_cm_h", "wind_m_s",   # the weather
+)
+UTILITIES = ("hospital", "police", "school", "town_hall", "mall")       # the Graphs tab's "utilities" line
+SYNCHRONISED = ("running", "loading", "unloading")                       # modules on the grid
 
 
 class History:
@@ -77,6 +96,17 @@ class History:
         return len(self.times)
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    """The whole grid at one moment (deep copies: nothing here is the live object)."""
+    t: pd.Timestamp
+    equipment: object
+    brain: object
+    signal: object
+    energy: object
+    forecast_check: object
+
+
 class LiveGrid:
     """The city + the equipment + the brain, kept in step with the app's clock.
 
@@ -103,9 +133,15 @@ class LiveGrid:
         self.meters = self.status = None
         self.command = Command()
         self.flows = {}
+        self.weather = {}                # the city's weather this second (CitySignal.weather_at)
+        self.energy = self.forecast_check = None
         self.brain_limited = False
         self._reactor_past = deque(maxlen=61)        # (second, reactor MW): for the ramp rate
         self._data_hour = None
+        self.restarts = 0                # how many times the grid started afresh (a what-if must then stop)
+        self.snapshot_every = pd.Timedelta(minutes=float(app.get("snapshot_every_min", 15)))
+        self.snapshots: deque[Snapshot] = deque()
+        self._next_snapshot = None
 
     # ═══════════════════════════════════════════════════════════════════
     # Start (or start again) at a moment
@@ -136,7 +172,11 @@ class LiveGrid:
         self.command = Command()
         self.history.clear()
         self._reactor_past.clear()
-        self._measure(demand)
+        self.energy, self.forecast_check = EnergyToday(zone), ForecastCheck(zone)
+        self._measure(demand, seconds=0.0)
+        self.restarts += 1
+        self.snapshots.clear()
+        self._take_snapshot()
 
     # ═══════════════════════════════════════════════════════════════════
     # Keep up with the app's clock
@@ -173,30 +213,80 @@ class LiveGrid:
         self.command = self.brain.step(self.meters, self.status)
         self.equipment.apply(self.command)
         self._measure(demand)
+        if self.t >= self._next_snapshot:
+            self._take_snapshot()
+
+    # ═══════════════════════════════════════════════════════════════════
+    # Snapshots, for the what-if
+    # ═══════════════════════════════════════════════════════════════════
+
+    def _take_snapshot(self):
+        """Save a deep copy of the grid now, and drop copies older than the history.
+        WHY the memo: the brain's data tables (years of meters, the forecaster) and the
+        city engine are big and only ever READ; sharing them makes a copy take ~10 ms.
+        The brain's log lists are copied shallowly (their lines never change)."""
+        brain = self.brain
+        memo = {id(self.engine): self.engine}
+        if brain._data is not None:
+            memo[id(brain._data)] = brain._data
+            for table in brain._data.values():
+                memo[id(table)] = table
+        memo[id(brain.log)], memo[id(brain.records)] = list(brain.log), list(brain.records)
+        parts = copy.deepcopy((self.equipment, brain, self.signal, self.energy, self.forecast_check), memo)
+        self.snapshots.append(Snapshot(self.t, *parts))
+        keep_from = self.t - pd.Timedelta(hours=float(self.sheets["app"]["history_hours"])) - self.snapshot_every
+        while len(self.snapshots) > 1 and self.snapshots[0].t < keep_from:
+            self.snapshots.popleft()
+        self._next_snapshot = self.t.floor(self.snapshot_every) + self.snapshot_every
+
+    def snapshot_from(self, earliest) -> Snapshot | None:
+        """The oldest saved copy at or after `earliest` (None if there is none)."""
+        earliest = pd.Timestamp(earliest)
+        return next((snap for snap in self.snapshots if snap.t >= earliest), None)
 
     # ═══════════════════════════════════════════════════════════════════
     # What the screens show
     # ═══════════════════════════════════════════════════════════════════
 
-    def _measure(self, demand: dict):
-        """This second's flows (MW) and a point for the graphs."""
-        st, meters = self.status, self.meters
+    def _measure(self, demand: dict, seconds: float = 1.0):
+        """This step's flows (MW), a point for the graphs, and today's counters.
+        seconds: how long the step that just ended was (0 at a restart: nothing to count)."""
+        st, meters, equipment = self.status, self.meters, self.equipment
         solar = meters.rooftop_solar_kw / 1000.0
         backup = sum(demand.get(area, 0.0) for area, on in st.on_backup.items() if on) / 1000.0
+        utilities = sum(meters.area_kw.get(area, 0.0) for area in UTILITIES) / 1000.0
+        data_center = meters.area_kw.get("data_center", 0.0) / 1000.0
+        total = sum(meters.area_kw.values()) / 1000.0 + solar
         self.flows = {
             "nuclear": st.nuclear_mw, "solar": solar, "battery": st.battery_mw,
             "flywheels": sum(bank.power_mw for bank in st.flywheels), "backup": backup,
-            "demand": sum(meters.area_kw.values()) / 1000.0 + solar,
-            "data_center": meters.area_kw.get("data_center", 0.0) / 1000.0,
-            "imbalance": self.equipment.imbalance_mw,
+            "demand": total, "data_center": data_center, "utilities": utilities,
+            # WHY total minus the rest: a tile's breaker meter shows its NET draw (demand minus its
+            # own roofs); adding the fed-in rooftop solar back gives the houses' own use.
+            "houses": total - utilities - data_center,
+            "curtailed": st.curtailed_kw / 1000.0,
+            "imbalance": equipment.imbalance_mw,
         }
-        self._reactor_past.append((self.t, self.equipment.plant.reactor_mw))
+        self._reactor_past.append((self.t, equipment.plant.reactor_mw))
+        sheet = self.sheets["nuclear_plant"]
+        running_mw = sum(m.rated_mw for m in st.modules if m.state == "running")
+        self.weather = self.signal.weather_at(self.t)
         point = {name: self.flows[name] for name in ("nuclear", "solar", "battery", "flywheels", "backup", "demand",
-                                                      "data_center")}
-        point.update(hz=st.frequency_hz, hz_low=st.frequency_hz, hz_high=st.frequency_hz, soc=st.battery_soc)
+                                                      "houses", "utilities", "data_center", "curtailed")}
+        point.update(hz=st.frequency_hz, hz_low=st.frequency_hz, hz_high=st.frequency_hz, soc=st.battery_soc,
+                     nuclear_setpoint=st.nuclear_setpoint_mw,
+                     nuclear_floor=running_mw * float(sheet["min_fraction"]),
+                     nuclear_rated=sum(m.rated_mw for m in st.modules if m.state in SYNCHRONISED))
+        point.update(self.weather)
         for bank in st.flywheels:
             point[f"speed_{bank.name}"] = bank.speed
         self.history.add(self.t, point)
+        # Today's counters (Control Panel). "Need" = what the brain forecasts: net draw + curtailed.
+        breakers = equipment.breakers
+        self.energy.add(self.t, seconds, st.nuclear_mw, solar, st.battery_mw, self.flows["curtailed"],
+                        equipment.plant.dumped_mwh, sum(breakers.unserved_kwh.values()) / 1000.0)
+        if seconds > 0:
+            self.forecast_check.add(self.t, seconds, (sum(meters.area_kw.values()) + st.curtailed_kw) / 1000.0)
 
     @property
     def sources_mw(self) -> float:
@@ -220,6 +310,18 @@ class LiveGrid:
     @property
     def battery_mode(self) -> str:
         return self.command.battery_mode or "resting"
+
+    def forecast_report(self):
+        """Today's forecast against the measured need (grid_report.ForecastReport), or None."""
+        if self.brain is None or self.forecast_check is None:
+            return None
+        return self.forecast_check.report(self.brain.plan, self.t)
+
+    def plan_report(self):
+        """Today's plan in numbers (grid_report.PlanReport), or None."""
+        if self.brain is None:
+            return None
+        return plan_report(self.brain.plan, self.status, self.t, self.brain_config["site"]["timezone"])
 
     def decisions(self, n: int = 5) -> list[str]:
         """The brain's last n decisions, newest last."""

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import pytest
 
-from smart_grid.core.conditions import LiveWeather, temperature_c
+from smart_grid.core.conditions import LiveWeather
 from smart_grid.core.site import load_replay_start, load_site
 from smart_grid.core.sky import SkyModel
 from smart_grid.virtual_city_engine.data_center import it_capacity_kw
@@ -55,12 +55,11 @@ def test_the_config_says_replay_starts_at_the_first_recorded_hour():
     assert load_replay_start().tzname() == "CST"
 
 
-def test_replay_starts_at_2022_01_01_midnight_and_has_no_sliders(town):
+def test_replay_starts_at_2022_01_01_midnight(town):
     modes = make_modes(town)
     assert modes.mode == REPLAY and modes.engine.mode == "replay"
     assert modes.clock.now.replace(tzinfo=None) == datetime(2022, 1, 1, 0, 0)
     assert modes.clock.zone_text == "CST"
-    assert not modes.shows_sliders
     assert modes.label == "REPLAY · recorded Houston data"
     assert modes.note.startswith("REPLAY: recorded Houston data, 1 Jan 2022 – ")
 
@@ -72,7 +71,7 @@ def test_pressing_replay_always_goes_back_to_the_start_of_history(town):
     modes.start_live()
     modes.start_replay()
     assert modes.clock.now.replace(tzinfo=None) == datetime(2022, 1, 1, 0, 0)
-    assert modes.engine.mode == "replay" and not modes.shows_sliders
+    assert modes.engine.mode == "replay"
 
 
 def test_replay_pauses_at_the_end_of_the_data(town):
@@ -86,14 +85,14 @@ def test_replay_pauses_at_the_end_of_the_data(town):
     assert modes.clock.paused and modes.clock.now_utc == modes.engine.replay.last_moment_utc
 
 
-def test_live_starts_within_a_minute_of_now_with_sliders(town):
+def test_live_starts_within_a_minute_of_now(town):
     messages = []
     modes = make_modes(town, busy=messages.append)
     assert modes.start_live()
     now = datetime.now(timezone.utc)
     assert abs((modes.clock.now_utc - now).total_seconds()) < 60
     assert modes.mode == LIVE and modes.engine.mode == "generate"
-    assert modes.shows_sliders and not modes.clock.paused and modes.clock.speed == 60
+    assert not modes.clock.paused and modes.clock.speed == 60
     assert modes.label == "LIVE · analog days weather"
     assert not modes.end_of_data
 
@@ -135,33 +134,27 @@ def test_a_new_year_is_written_with_a_message(town):
     assert messages == [f"Writing analog days weather for {modes.clock.now.year}…"]
 
 
-def test_reset_to_realistic_clears_every_override(town):
+def test_the_real_city_never_gets_a_weather_override(town):
+    """Stage 7A: no sliders on the Control Panel. Even if the drawn weather's controls
+    are moved, the clock running never turns them into engine overrides (the what-if
+    works on a copy of the world instead)."""
     modes = make_modes(town)
-    modes.start_live()
-    realistic = modes.engine.state_at(modes.update(0))
-    for name, value in {"cloud": 100, "rain": 60, "wind": 80, "temperature": 95}.items():
-        modes.live.controls.set(name, value)
-    pushed = modes.engine.state_at(modes.update(0))
-    assert len(modes.engine.overrides) == 4
-    assert pushed.weather["temp_c"] == pytest.approx(round(temperature_c(95) / 0.5) * 0.5)   # the slider's
+    for start in (modes.start_replay, modes.start_live):
+        start()
+        modes.live.controls.set("cloud", 100)
+        modes.live.controls.set("temperature", 95)
+        modes.update(60)
+        assert modes.engine.overrides == {}
 
-    modes.reset_to_realistic()
-    assert modes.live.controls.all_auto
+
+def test_changing_mode_clears_any_override_left_on_the_engine(town):
+    modes = make_modes(town)
+    modes.engine.set_override("cloud", 90.0)
+    modes.start_live()
+    assert modes.engine.overrides == {} and modes.live.controls.all_auto
+    modes.engine.set_override("temperature", 30.0)
+    modes.start_replay()
     assert modes.engine.overrides == {}
-    back = modes.engine.state_at(modes.update(0))
-    assert back.weather == realistic.weather
-    assert back.total_demand_kw == pytest.approx(realistic.total_demand_kw)
-
-
-def test_one_auto_button_hands_back_only_its_slider(town):
-    modes = make_modes(town)
-    modes.start_live()
-    modes.live.controls.set("cloud", 100)
-    modes.live.controls.set("temperature", 95)
-    modes.update(0)
-    modes.live.controls.set("cloud", None)                  # its AUTO button
-    modes.update(0)
-    assert set(modes.engine.overrides) == {"temp_c"}
 
 
 def test_the_generator_must_be_lstm_or_analog(town):

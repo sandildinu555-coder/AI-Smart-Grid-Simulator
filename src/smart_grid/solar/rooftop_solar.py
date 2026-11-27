@@ -497,12 +497,14 @@ class RooftopSolarFleet:
     def dc_capacity_kw(self):
         return float(self.roofs.pdc0_w.sum()) / 1000.0
 
-    def update(self, weather, air_temperature_c=None, wind_speed_m_s=None, tile_beam=None):
+    def update(self, weather, air_temperature_c=None, wind_speed_m_s=None, tile_beam=None, snow_cover=None):
         """Power from every roof at the weather's moment.
 
         With live Conditions, pass tile_beam (one 0..1 value per house tile, in
         self.tile_ids order) for passing cloud shadows; snow, dirt and snowy
         ground are read from the Conditions.
+        snow_cover: the share of the panels under snow (0..1) for an hour of the
+        engine (a what-if's snow); None = no snow on the panels.
         """
         extra = {}
         if hasattr(weather, "panel_snow"):            # live Conditions
@@ -510,6 +512,8 @@ class RooftopSolarFleet:
                      "snow_cover": weather.panel_snow}
             if tile_beam is not None:
                 extra["beam_factor"] = np.asarray(tile_beam, dtype=float)[self.tile_index]
+        if snow_cover is not None:
+            extra["snow_cover"] = float(snow_cover)
 
         result = roof_power(self.roofs, weather, self.catalog.settings,
                             air_temperature_c, wind_speed_m_s, **extra)

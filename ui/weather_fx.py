@@ -1,4 +1,5 @@
-"""Moving weather drawn on top of the city every frame: cloud shadows, rain, snow.
+"""Moving weather drawn on top of the city every frame: cloud shadows, rain, snow,
+and (in the CONTROLS window) the cloud layer itself and haze / fog.
 
 These change every frame, so they are NOT part of the cached city picture;
 they are drawn over it (a few milliseconds per frame).
@@ -31,6 +32,33 @@ def wind_screen_x(wind_from_deg):
     toward = math.radians(wind_from_deg + 180.0)
     d_col, d_row = math.sin(toward), -math.cos(toward)     # east, then south
     return (d_col - d_row) / 2.0
+
+
+def sample_shade(camera, view, live, conditions, shift=(0.0, 0.0)):
+    """The cloud field on a coarse screen grid: (xs, ys, shade 0..1 x on-map). shift: tiles."""
+    v = camera.viewport
+    xs = np.arange(v.x, v.right + SAMPLE_STEP, SAMPLE_STEP, dtype=float)
+    ys = np.arange(v.y, v.bottom + SAMPLE_STEP, SAMPLE_STEP, dtype=float)
+    sx, sy = np.meshgrid(xs, ys, indexing="xy")
+    world_x = camera.x + (sx - v.x) / camera.zoom - view.offset_x
+    world_y = camera.y + (sy - v.y) / camera.zoom - view.offset_y
+    a, b = world_x / HALF_WIDTH, world_y / HALF_HEIGHT
+    cols, rows = (b + a) / 2.0 + shift[0], (b - a) / 2.0 + shift[1]
+    return xs, ys, live.shade(cols, rows, conditions)
+
+
+def blit_alpha(screen, viewport, xs, ys, alpha, rgb):
+    """Blow a coarse alpha grid up to the viewport and draw it in one colour."""
+    small = pygame.Surface((len(xs), len(ys)), pygame.SRCALPHA)
+    small.fill((*rgb, 0))
+    pixels = pygame.surfarray.pixels_alpha(small)
+    pixels[:, :] = np.clip(alpha, 0, 255).astype(np.uint8).T
+    del pixels
+    big = pygame.transform.smoothscale(small, (len(xs) * SAMPLE_STEP, len(ys) * SAMPLE_STEP))
+    previous = screen.get_clip()
+    screen.set_clip(viewport)
+    screen.blit(big, (viewport.x - SAMPLE_STEP // 2, viewport.y - SAMPLE_STEP // 2))
+    screen.set_clip(previous)
 
 
 class CloudShadows:
@@ -138,3 +166,55 @@ class Precipitation:
                                1.2 + 1.4 * p[3])
 
         screen.set_clip(previous)
+
+
+class CloudLayer:
+    """The clouds themselves, seen from above (the CONTROLS window): the same cloud
+    field that casts the shadows, drawn as white-grey puffs a little up-sun of their
+    shadows. More cloud = more puffs, thicker and darker; fully overcast = one grey
+    veil. At night they are dark grey."""
+
+    SHIFT = (-1.5, -1.5)          # ASSUMPTION: the cloud sits ~150 m from its shadow (a drawing choice)
+
+    def draw(self, screen, camera, view, live, conditions):
+        cover = conditions.cloud_fraction
+        if cover <= 0.001:
+            return
+        xs, ys, shade = sample_shade(camera, view, live, conditions, self.SHIFT)
+        day = smoothstep(-6.0, 8.0, conditions.sun.elevation)
+        # Thicker and darker with more cover: a thin fair-weather cloud is bright white,
+        # an overcast deck is a grey, heavy layer.
+        white = (int(244 - 100 * cover), int(246 - 96 * cover), int(250 - 88 * cover))
+        night = (38, 42, 54)
+        rgb = tuple(int(n + (w - n) * day) for w, n in zip(white, night))
+        alpha = shade * (70.0 + 100.0 * cover)
+        blit_alpha(screen, camera.viewport, xs, ys, alpha, rgb)
+
+
+class Haze:
+    """Haze, mist and fog: the farther away, the more of the view is hidden.
+
+    The fraction hidden at distance d is 1 - exp(-3.912 d / V) (Koschmieder), V the
+    visibility (core.conditions.visibility_km). In this view the top of the screen
+    is the far side of town, so the veil thickens upward. It is drawn as one smooth
+    gradient (a 1-pixel-wide column of alphas, stretched), so there are no bands."""
+
+    NEAR_KM, FAR_KM = 0.05, 0.4   # ASSUMPTION (drawing): the air the bottom and the top of the view look through.
+                                  # WHY so short: we look DOWN on the town, through ~100 m of air near the
+                                  # bottom and a few hundred metres to the far side
+    STEPS = 64
+
+    def draw(self, screen, viewport, conditions, visibility_km):
+        far = np.linspace(1.0, 0.0, self.STEPS)                       # 1 at the top, 0 at the bottom
+        distance = self.NEAR_KM + (self.FAR_KM - self.NEAR_KM) * far
+        hidden = 1.0 - np.exp(-3.912 * distance / max(visibility_km, 0.05))
+        if hidden.max() < 0.01:
+            return
+        day = smoothstep(-6.0, 8.0, conditions.sun.elevation)
+        rgb = tuple(int(n + (d - n) * day) for d, n in zip((206, 212, 220), (34, 38, 48)))
+        column = pygame.Surface((1, self.STEPS), pygame.SRCALPHA)
+        column.fill((*rgb, 0))
+        alpha = pygame.surfarray.pixels_alpha(column)
+        alpha[0, :] = (235 * hidden).astype(np.uint8)
+        del alpha
+        screen.blit(pygame.transform.smoothscale(column, viewport.size), viewport.topleft)

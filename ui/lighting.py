@@ -238,3 +238,36 @@ class Lighting:
 def daylight():
     """A fixed clear midday light (handy for tests and previews)."""
     return Lighting(sun_elevation=60.0, sun_azimuth=200.0, ghi=850.0, dni=780.0, dhi=150.0)
+
+
+def lighting_for(conditions, moon, local_hour):
+    """The Lighting for the weather right now (core.conditions.Conditions), as the City
+    tab and the CONTROLS window's city view both draw it.
+
+    On a partly cloudy day the city is lit as a SUNNY spot and the moving cloud
+    shadows are drawn on top (ui/weather_fx.py); otherwise it gets the town's
+    average light.
+    """
+    partly_cloudy = 0.0 < conditions.cloud_fraction < 1.0 and conditions.dni_sun > 0
+    if partly_cloudy:
+        cos_z = max(math.cos(math.radians(conditions.sun.apparent_zenith)), 0.0)
+        surface_dni = conditions.dni_sun
+        surface_ghi = conditions.dhi + surface_dni * cos_z
+    else:
+        surface_dni, surface_ghi = conditions.dni, conditions.ghi
+    return Lighting(
+        sun_elevation=conditions.sun.elevation,
+        sun_azimuth=conditions.sun.azimuth,
+        ghi=surface_ghi,
+        dni=surface_dni,
+        dhi=conditions.dhi,
+        mean_ghi=conditions.ghi,
+        moon_elevation=moon.elevation,
+        moon_illumination=moon.illumination,
+        local_hour=local_hour,
+        cloud_fraction=conditions.cloud_fraction,
+        snow_cover=conditions.ground_snow_cover,
+        panel_snow=conditions.panel_snow,
+        wetness=conditions.wetness,
+        storm=min(1.0, conditions.precip_mm_h / 15.0),
+    )

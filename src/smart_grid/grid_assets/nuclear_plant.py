@@ -77,6 +77,7 @@ class ReactorModule:
         self.step_tau = float(sheet["step_time_constant_s"])
         self.bypass_tau = float(sheet["bypass_time_constant_s"])
         self.droop = float(sheet["overspeed_droop"])
+        self.nominal_hz = 60.0          # set by the plant's step; the what-if's settled governor reads it
         self.deadband_hz = float(sheet["overspeed_deadband_hz"])
         self.h_s = float(sheet["inertia_h_s"])
         self.start_s = float(sheet["start_hours"]) * 3600.0
@@ -139,6 +140,7 @@ class ReactorModule:
 
     def step(self, dt: float, frequency_hz: float, nominal_hz: float = 60.0) -> float:
         """Move dt seconds; returns the electric output (MW)."""
+        self.nominal_hz = nominal_hz
         if self.state in (STANDBY, TRIPPED):
             self.output_mw = 0.0
             return 0.0
@@ -185,6 +187,27 @@ class ReactorModule:
         # heat anyway; valves held part-closed for hours waste it exactly like the bypass.
         self.dumped_mwh += (self.bypass_mw + self.governor_mw + max(-self.loan_mw, 0.0)) * dt / 3600.0
         return self.output_mw
+
+
+    # ------------------------------------------------------------------ the what-if's long steps
+
+    def overspeed_cut_mw(self, df_hz: float) -> float:
+        """The over-speed governor's SETTLED cut (MW) at a frequency error df_hz: the same
+        droop rule as in step(), without the 0.3 s lag (a long step outlasts it)."""
+        if self.state not in SYNCHRONISED:
+            return 0.0
+        excess_hz = df_hz - self.deadband_hz
+        if excess_hz <= 0:
+            return 0.0
+        cut = clamp(excess_hz / self.nominal_hz / self.droop * self.rated_mw, 0.0, self.rated_mw)
+        return min(cut, self.output_mw)                 # it can't cut more than it is making
+
+    def settle_governor(self, df_hz: float, dt: float):
+        """After a long step taken at nominal frequency: apply the governor's settled cut."""
+        cut = self.overspeed_cut_mw(df_hz)
+        self.governor_mw = cut
+        self.output_mw -= cut
+        self.dumped_mwh += cut * dt / 3600.0
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -328,4 +351,15 @@ class NuclearPlant:
             for m in running:
                 m.setpoint_mw = clamp(share, m.lowest_setpoint_mw, m.rated_mw)
         self.output_mw = sum(m.step(dt, frequency_hz, nominal_hz) for m in self.modules)
+        return self.output_mw
+
+    def overspeed_cut_mw(self, df_hz: float) -> float:
+        """Every module's settled over-speed cut at a frequency error (the what-if's long steps)."""
+        return sum(m.overspeed_cut_mw(df_hz) for m in self.modules)
+
+    def settle_governors(self, df_hz: float, dt: float) -> float:
+        """Apply the settled cut to every module; returns the plant's new output (MW)."""
+        for m in self.modules:
+            m.settle_governor(df_hz, dt)
+        self.output_mw = sum(m.output_mw for m in self.modules)
         return self.output_mw

@@ -197,6 +197,88 @@ class GridEquipment:
                 bank.step(h, powers[bank.name])
 
     # ═══════════════════════════════════════════════════════════════════
+    # One LONG step: the what-if's quasi-steady physics (Stage 7B)
+    # ═══════════════════════════════════════════════════════════════════
+
+    def coarse_step(self, dt: float, demand_kw: dict, solar_kw: dict) -> float:
+        """Advance one long step (the what-if's 30 s) and return the frequency (Hz).
+
+        QUASI-STEADY STATE, the standard trick of long-term power-system studies:
+        when the time step is far longer than a loop's time constant, take that
+        loop's SETTLED value instead of following it.
+          - SLOW machines (reactor ramp, battery, flywheel energy, breakers, backup
+            generators) move with their normal formulas. They are already safe for
+            big steps: ramps are clipped per step and lags use exp(-dt / tau).
+          - The FAST loop (flywheel droop, the turbines' over-speed governors and the
+            swing equation) settles in ~0.1-0.3 s: 2H / (D + K) = 2 x 4.2 s / (1 + 92)
+            = 0.09 s. So instead of 300 tiny steps we solve for the frequency where it
+            comes to rest:
+                supply - demand + flywheel droop(df) - governor cut(df) = load damping x df
+            The synthetic inertia adds nothing there (a settled frequency has no slope).
+            WHY the governor goes INSIDE the solve: following last step's frequency, it
+            over-corrected every 30 s step and the grid swung 59.8 <-> 60.2 Hz.
+        WHY not just use substep() with a long dt: its explicit swing equation would
+        need ~350 small steps per 30 s to stay stable, the very cost we are avoiding.
+        The real grid never calls this: it keeps its 0.1 s substep().
+        """
+        # ═══ 1. CURTAIL and 2. BREAKERS: exactly as in substep ═══
+        available = sum(solar_kw.values())
+        curtail = clamp(self.curtail_request_kw, 0.0, available)
+        keep = 1.0 - curtail / available if available > 0 else 1.0
+        solar_after = {area: kw * keep for area, kw in solar_kw.items()}
+        flows = self.breakers.step(dt, demand_kw, solar_after, grid_up=not self.blackout)
+        connected_tiles = [a for a in solar_kw if self.breakers.closed.get(a, False)]
+        self.curtailed_kw = sum(solar_kw[a] - solar_after[a] for a in connected_tiles) if not self.blackout else 0.0
+        self.curtailed_kwh += self.curtailed_kw * dt / 3600.0
+        if self.blackout:
+            return self.frequency.hz
+        load_mw = sum(flows.values()) / 1000.0
+
+        # ═══ 3. SLOW: the reactor and the battery ═══
+        f0, damping = self.frequency.f0, self.frequency.damping
+        # The reactor at nominal frequency: its governor's cut is part of the settle below.
+        p_slow = self.plant.step(dt, f0, f0) + self.battery.step(dt) - load_mw
+
+        # ═══ 4-5. SETTLE: the frequency where droop + damping close the gap ═══
+        banks = list(self.flywheels)
+        limits = [bank.limits_mw(dt) for bank in banks]
+
+        def powers(df):
+            return [clamp(bank.setpoint_mw + bank.droop_mw(df), low, high) for bank, (low, high) in zip(banks, limits)]
+
+        def gap_pu(df):
+            """Per unit: what is left over at frequency error df (falls as df rises)."""
+            return (p_slow + sum(powers(df)) - self.plant.overspeed_cut_mw(df)) / self.base_mw - damping * df / f0
+
+        low_df, high_df = COLLAPSE_HZ[0] - f0, COLLAPSE_HZ[1] - f0
+        if gap_pu(low_df) <= 0.0 or gap_pu(high_df) >= 0.0:
+            df = low_df if gap_pu(low_df) <= 0.0 else high_df             # nothing can hold it: collapse
+        else:
+            for _ in range(30):                                            # bisection: 10 Hz / 2^30 = 1e-8 Hz
+                middle = 0.5 * (low_df + high_df)
+                if gap_pu(middle) > 0.0:
+                    low_df = middle
+                else:
+                    high_df = middle
+            df = 0.5 * (low_df + high_df)
+        settled = powers(df)
+        for bank, mw in zip(banks, settled):
+            bank.step(dt, mw)
+        cut = self.plant.overspeed_cut_mw(df)
+        self.plant.settle_governors(df, dt)
+        self.imbalance_mw = p_slow + sum(settled) - cut    # what the load's damping covers
+        hz = self.frequency.settle(df, dt)
+
+        # ═══ 6. PROTECT: as in substep ═══
+        low, high = self.frequency.trip_band
+        if self.plant.synchronised and not low <= hz <= high:
+            self.trip_reactor(f"frequency {hz:.2f} Hz outside {low}-{high} Hz")
+        if not COLLAPSE_HZ[0] <= hz <= COLLAPSE_HZ[1]:
+            self.blackout = True
+            self.events.append(("blackout", f"frequency {hz:.2f} Hz"))
+        return hz
+
+    # ═══════════════════════════════════════════════════════════════════
     # What the brain gets to see
     # ═══════════════════════════════════════════════════════════════════
 

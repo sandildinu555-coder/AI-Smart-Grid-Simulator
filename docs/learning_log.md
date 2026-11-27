@@ -213,3 +213,21 @@ return float(cop) if cop.ndim == 0 else cop          # 9
 - **A cap on a noisy signal makes a noisy actuator.** Capping the reactor at this second's need made it chase every 1 % meter wiggle (4x more movement). Cap the smooth target instead, and let the fast storage take the wiggles.
 - **Count everything once.** Adding the holding loss to the reactor's target AND letting the forecast-miss correction learn it too drifted the setpoint 0.5 MW high. Each correction must leave out what another already adds.
 - **Size for the year you build for.** The 2026-sized plant wastes ~17,700 MWh in 2024 (hourly estimate) and nothing in LIVE 2026.
+
+## Stage 7A: a read-only Control Panel, a Graphs page
+
+**What I learned:**
+- **A control room reads, it doesn't steer the weather.** Sliders that changed the real city's weather made the brain's tests meaningless: anything could happen at any moment. Now the panel shows what an operator sees: the weather, the forecast's error, today's energy and the plan.
+- **Know what each number means.** The forecast check compares like with like: the brain forecasts "need" = net draw + curtailed solar, so that is what the meters are averaged into.
+- **One rule, one place.** Rain or snow is decided by `split_precipitation` everywhere: the drawn weather, the engine, the graphs.
+- **A floor isn't always a floor.** The nuclear output can sit below the reactor's 50 % floor while the steam bypass dumps the difference; the graph has to say whose floor it draws.
+
+## Stage 7B: the what-if
+
+**What I learned:**
+- **Never touch the real thing: copy it.** A what-if starts from a deep copy saved ~24 h ago, with its own engine overrides. A byte-for-byte test of the real meter log proves the copy can't leak back.
+- **Share what is only read.** Deep-copying the brain's years of meter data every 15 minutes would be slow; deepcopy's memo shares it, and a copy costs ~10 ms.
+- **Quasi-steady state.** When the step (30 s) is far longer than a loop's time constant (0.09 s), use the loop's settled value instead of simulating it. This is how long-term power-system studies run hours in seconds.
+- **Every fast loop goes in the settle.** I left the turbines' over-speed governor outside it, reacting to the last step's frequency, and the grid swung ±0.2 Hz every 30 s. A test with NO weather change caught it: the copy must follow the real run first, then change one thing.
+- **A forecast can't know a surprise.** The brain keeps its real day plan in the what-if; its second-by-second dispatcher is what reacts.
+- **Physics pushes back.** Snow at 30 °C falls as rain; the window says so instead of drawing it.

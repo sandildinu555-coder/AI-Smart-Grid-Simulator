@@ -1213,3 +1213,59 @@ WHY the difference: 30 MW of servers in 2026 lift the need above two modules' 28
 | h) whole plant trips | 59.71–60.08 → 59.71–60.08 | 8.9 → 8.7 MWh | 0 → 0 | 0 → 0 | 9 → 9 MW |
 
 The reactor moves far less: it no longer ramps up to feed a battery that is already at its target, and back down afterwards.
+
+## Stage 7A: a read-only Control Panel and one scrollable Graphs page
+
+**Decisions:**
+- **No weather sliders on the Control Panel, in REPLAY or LIVE.** WHY: you can't change the weather of a running grid. `modes.py` no longer turns sliders into engine overrides, and every mode change clears any override, so the real city always runs on its own weather. "What if it were cloudier?" moved to the Graphs tab (Stage 7B), on a copy.
+- **The freed space is four read-only boxes** (`control_room/grid_report.py`, engine side):
+  - current weather;
+  - the brain's forecast vs actual. "Need" means what the brain forecasts: net draw + curtailed solar. The error is shown only for whole hours. It is green below 1 MW (the chosen forecaster's 2024 MAE is 0.69 MW), yellow below 3 MW (`config/grid.yaml app.forecast_error_colours_mw`);
+  - energy since local midnight. Power is integrated over each step. Steam dumped and energy not delivered are the growth of the equipment's own running totals. A step that ends at 00:00:00 still belongs to yesterday;
+  - the plan: modules today, the battery band, the next planned change.
+- **Pushback: tomorrow's module count is shown as "decided at 00:00".** WHY: the planner runs at midnight with that day's forecast, so before then it doesn't exist. (A real planner would have to decide by ~18:00, because starting a module takes ~6 h. That is a follow-up for the brain.)
+- **Graphs: one tall page, one time axis.** Every chart draws lines on the whole local hours 00, 03, 06 ... of the same 24 h. The page is drawn on one tall surface and only its visible part is copied to the screen, so `--graphs-page` can save the whole page as one image.
+- **Battery current: # ASSUMPTION a 1,000 V DC bus** (`config/grid.yaml battery.dc_bus_v`; utility racks run at 1,000-1,500 V DC). I = P / V, so 10 MW = 10 kA. At this voltage the kA and MW axes line up, and the graph says so. + = charging (the opposite sign to `battery_mw`).
+- **Snow isn't in the data:** one function, `core.conditions.split_precipitation` (all snow at or below 0 °C, all rain from 2 °C, Jennings et al. 2018), now serves the drawn weather, the engine and the graphs.
+- **The nuclear chart's floor is the reactor's.** The electric output can sit below it while the steam bypass dumps steam (20 Aug 2024 at 09:30: 25.5 MW against a 28.2 MW floor).
+
+## Stage 7B: the what-if, a copy of the world and the brain
+
+**The promise:** the real simulation (City tab, Control Panel, brain log) is never changed. `tests/control_room/test_what_if.py` runs the real grid twice, alone and with a what-if made from it every hour, and compares every second's meter reading as text: byte for byte equal (3 h by default; `SMART_GRID_FULL_DAY=1` for 24 h).
+
+**Decisions:**
+- **Snapshots.** The live grid saves a deep copy of itself every 15 simulated minutes (equipment, brain, city signal, today's counters) and keeps 24 h of them. APPLY copies the oldest one inside the graphs' window AGAIN, so the saved ones stay clean. The big read-only parts (the brain's data tables, the city engine) are shared through deepcopy's memo, so a copy takes ~10 ms. The brain's log lists are copied shallowly.
+- **The engine copy** (`what_if.engine_copy`) shares the dataset, the demand model, the generator and the solar fleet (all read-only; the fleet's `update` keeps no state). It has its OWN overrides and cache.
+- **The brain keeps its real day plan and data.** WHY: the day-ahead forecast was issued before this weather. The what-if weather is a surprise it didn't see, so it is the dispatcher that reacts: the battery first, then the reactor follows the forecast miss. In LIVE the copy only READS the real feed's tables; asking the feed to update for an earlier hour would rebuild the real brain's meter log.
+- **The weather overrides start one hour before the snapshot.** WHY: between hours the city follows a straight line through the hours' middles. Starting at the snapshot's hour made the clouds take 30 minutes to reach the chosen value.
+- **Temperature is an offset:** chosen - real now, added to every hour, so nights stay cooler than afternoons. The window passes the real value it showed, so "+8 °C" is exactly what you saw. Clouds, rain, snow and wind are held. Only moved sliders become overrides.
+- **Rain and snow are separate.** A rain slider stays rain (below 0 °C that is freezing rain, as in Houston's February 2021 and 2023 ice storms).
+  - **Pushback:** snow only falls as snow where it is cold enough; in warmer hours the same water falls as rain. The window warns ("At 30 °C, 100% of this snow falls as RAIN").
+  - The snow's water joins the precipitation (10 cm of snow = 1 cm of water), so the demand model and the clouds see it.
+  - **# ASSUMPTION:** panels under falling snow are covered in proportion to the snowfall, fully from 1 cm/h (NREL, Marion et al. 2013, already in `solar.yaml`). Covered panels give ~nothing, and nothing slides off while the snow keeps falling.
+- **Sunlight is not a slider.** Clouds set it through Kasten & Czeplak (clear sky x (1 - 0.75 c^3.4)), so it follows the clouds and the time of day. A snow slider at zero keeps the measured sunlight.
+
+**The time step (the question "which one and why"):**
+- **Full detail is too slow.** At the real grid's detail (brain 1 s, physics 0.1 s) one simulated second costs 2.1 ms, so 24 h takes ~3 minutes.
+- **The what-if uses 30 s steps** (`config/grid.yaml app.what_if_step_s`): the brain decides every 30 s.
+- **The physics uses QUASI-STEADY STATE** (`GridEquipment.coarse_step`, a new method; the real 0.1 s `substep` is untouched).
+  - The slow machines move with their own formulas. They were already safe for big steps: ramps are clipped per step, and lags use exp(-dt/tau).
+  - The fast loop settles in 2H/(D+K) = 0.09 s, so it is replaced by its SETTLED frequency: the df where supply - demand + flywheel droop - governor cut = load damping x df (bisection).
+- **The over-speed governor had to go INSIDE that solve.** Following the previous step's frequency, it over-corrected every step, and the grid swung 59.8 <-> 60.2 Hz with the reactor jumping 25 <-> 28 MW.
+- **The meter wiggle** is stepped with rho = exp(-30/30) per call, so it has the right size at that step.
+- **Fidelity, a what-if with NO change vs the real 1 s run over 24 h (20 Aug 2024):** nuclear within 0.17 MW on average, battery charge within 1.1 % points, 425.8 vs 425.4 MWh of nuclear.
+  - 60 s steps were as close on nuclear, but on the cloudy 10 Apr 2024 the frequency swung to 59.79-60.20 Hz (30 s: 59.95-60.12).
+- **Time:** ~4 s for 24 h once the demand model is loaded. It loads when CONTROLS opens (~3 s), not after APPLY.
+- **What the what-if can't show:** dips that last only seconds (its frequency is the settled value every 30 s).
+
+**Results, 24 h to 20 Aug 2024 15:00:**
+
+| What-if | Rooftop solar (fed) | Nuclear | Demand |
+| --- | --- | --- | --- |
+| real | 1.74 MW | 29.74 MW | 30.70 MW |
+| clouds 100 % | 0.61 | 30.25 | 30.27 |
+| clouds 80 %, +8 °C | 1.66 | 32.06 | 33.19 |
+
+More clouds: less solar, and the reactor makes the difference. Hotter: more air conditioning and data-center cooling, so ~2.5 MW more demand.
+
+**The CONTROLS window's picture:** the cloud layer is the same cloud field that casts the shadows (thicker and greyer with more cover). Haze uses Koschmieder: hidden fraction = 1 - exp(-3.912 d / V). Visibility V comes from humidity, rain and snow (`config/city.yaml weather.visibility_km`, # ASSUMPTION rules of thumb; snow cuts visibility far more than rain, Rasmussen et al. 1999). For snow, the preview shows white ground and roofs at once, as if it had been falling for a few hours.

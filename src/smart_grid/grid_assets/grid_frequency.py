@@ -108,6 +108,20 @@ class GridFrequency:
             self.unsafe_s += dt
         return hz
 
+    def settle(self, df_hz: float, dt: float) -> float:
+        """A long step (the what-if's) that ENDS at a settled frequency: the frequency
+        error df_hz that the flywheels' droop and the load's damping hold for dt seconds
+        (GridEquipment.coarse_step finds it). No slope is left, so RoCoF is 0.
+        Returns the new frequency (Hz)."""
+        self.df_hz, self.rocof_hz_s, self.rocof_window_hz_s = float(df_hz), 0.0, 0.0
+        hz = self.hz
+        self.lowest_hz, self.highest_hz = min(self.lowest_hz, hz), max(self.highest_hz, hz)
+        self._clock += dt
+        self._window = deque([(self._clock, hz)])
+        if not self.safe_band[0] <= hz <= self.safe_band[1]:
+            self.unsafe_s += dt
+        return hz
+
     def zone(self) -> str:
         """'normal', 'alert' (outside normal, inside safe), 'unsafe', or 'trip'."""
         hz = self.hz

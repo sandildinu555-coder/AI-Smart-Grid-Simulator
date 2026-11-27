@@ -1,14 +1,19 @@
-"""Live weather: the Control Panel sliders and how the town's weather evolves.
+"""Live weather: the weather sliders and how the town's weather evolves.
 
 The base weather comes from the Virtual City Engine (real Houston hours from
-the Dream City dataset, or the weather generator). Each of the four sliders
-is either AUTO (follow that base weather) or set by hand. They run 0..100 (the
-CLAUDE.md spec) and map to real units:
+the Dream City dataset, or the weather generator). Each of the five sliders
+is either AUTO (follow that base weather) or set by hand. Since Stage 7B they
+live in the Graphs tab's CONTROLS window and only ever change a what-if copy
+of the world (control_room/what_if.py) and its preview; the real city runs on
+AUTO. They run 0..100 (the CLAUDE.md spec) and map to real units:
 
     cloud        0..100 %      cloud cover (share of the sky)
     rain         0..50 mm/h    squared scale, so the light-rain end is easy to set
                                (AMS: light < 2.5, moderate 2.6-7.6, heavy > 7.6 mm/h;
-                               violent > 50 mm/h)
+                               violent > 50 mm/h). Hand-set rain stays RAIN (below
+                               0 C that is freezing rain)
+    snow         0..10 cm/h    squared scale. Snow only where it is cold enough:
+                               above 2 C the same water falls as rain
     wind         0..35 m/s     the whole Beaufort scale (hurricane force from 32.7)
     temperature  -10..+45 C    Houston's realistic range (2022-2024: -8.8 to 44.6 C)
 
@@ -39,7 +44,8 @@ from smart_grid.core.astronomy import SunEvents, SunPosition
 from smart_grid.core.clouds import CloudField
 from smart_grid.core.site import CITY_CONFIG, CONFIG_DIR
 
-SLIDERS = ("cloud", "rain", "wind", "temperature")
+SLIDERS = ("cloud", "rain", "snow", "wind", "temperature")
+SNOW_MAX_CM_H = 10.0          # the snow slider's top: about the heaviest snowfall rates measured (5-10 cm/h)
 
 
 def clamp(x, lo=0.0, hi=1.0):
@@ -56,6 +62,10 @@ def cloud_percent(slider):
 
 def rain_mm_h(slider):
     return 50.0 * (clamp(slider, 0.0, 100.0) / 100.0) ** 2
+
+
+def snow_cm_h(slider):
+    return SNOW_MAX_CM_H * (clamp(slider, 0.0, 100.0) / 100.0) ** 2
 
 
 def wind_m_s(slider):
@@ -76,6 +86,8 @@ def slider_for(name, value):
         return clamp(value, 0.0, 100.0)
     if name == "rain":
         return clamp(100.0 * math.sqrt(max(value, 0.0) / 50.0), 0.0, 100.0)
+    if name == "snow":
+        return clamp(100.0 * math.sqrt(max(value, 0.0) / SNOW_MAX_CM_H), 0.0, 100.0)
     if name == "wind":
         return clamp(value / 0.35, 0.0, 100.0)
     if name == "temperature":
@@ -139,6 +151,21 @@ def beaufort(speed_m_s):
     return 12, BEAUFORT[-1][1]
 
 
+def visibility_km(rain_mm_h, snowfall_cm_h, humidity_pct, settings):
+    """How far you can see (km) in this rain, snow and humidity (config/city.yaml
+    weather.visibility_km). Extinctions add up (Koschmieder), so 1/V = sum of 1/V."""
+    v = settings["visibility_km"]
+    humid = clamp((humidity_pct - 60.0) / 40.0)
+    inverse = 1.0 / (float(v["dry_air"]) + (float(v["humid_air"]) - float(v["dry_air"])) * humid)
+    if rain_mm_h > 0.05:
+        a, b = v["rain"]
+        inverse += 1.0 / (float(a) * rain_mm_h ** float(b))
+    if snowfall_cm_h > 0.05:
+        a, b = v["snow"]
+        inverse += 1.0 / (float(a) * snowfall_cm_h ** float(b))
+    return 1.0 / inverse
+
+
 # ======================================================================
 # The base weather (what AUTO follows)
 # ======================================================================
@@ -174,6 +201,21 @@ def load_weather_settings(path=CITY_CONFIG):
         return yaml.safe_load(file)["weather"]
 
 
+def split_precipitation(precip_mm_h, air_c, settings):
+    """Rain or snow? One rule for the whole project (config/city.yaml weather:,
+    Jennings et al. 2018): all snow at or below 0 C, all rain from 2 C, a straight
+    blend between. Returns (snow share 0..1, rain mm/h, snow as water mm/h,
+    snowfall cm/h). WHY one function: the drawn weather, the Graphs tab's snow
+    line and the what-if must all agree on what falls."""
+    cold = float(settings.get("all_snow_below_c", 0.0))
+    warm = float(settings.get("all_rain_above_c", 2.0))
+    snow_share = clamp((warm - air_c) / (warm - cold)) if precip_mm_h > 0 else 0.0
+    rain = precip_mm_h * (1.0 - snow_share)
+    snow_water = precip_mm_h * snow_share                       # mm of water per hour
+    snowfall_cm_h = snow_water * float(settings.get("snow_to_liquid_ratio", 10)) / 10.0
+    return snow_share, rain, snow_water, snowfall_cm_h
+
+
 # ======================================================================
 # The state the user controls, and the conditions they produce
 # ======================================================================
@@ -183,6 +225,7 @@ class WeatherControls:
     """Slider positions 0..100, or None for AUTO."""
     cloud: float = None
     rain: float = None
+    snow: float = None
     wind: float = None
     temperature: float = None
 
@@ -195,7 +238,7 @@ class WeatherControls:
         return getattr(self, name) is None
 
     def reset(self):
-        """Every slider back to AUTO (the Control Panel's RESET TO REALISTIC)."""
+        """Every slider back to AUTO (the CONTROLS window's RESET TO REAL VALUES)."""
         for name in SLIDERS:
             setattr(self, name, None)
 
@@ -338,25 +381,33 @@ class LiveWeather:
         c = self.controls
 
         # --- Precipitation and cloud: a slider wins, else the engine's weather ---
-        precip = rain_mm_h(c.rain) if c.rain is not None else max(base.precip_mm_h, 0.0)
-        cover = cloud_percent(c.cloud) / 100.0 if c.cloud is not None else clamp(base.cloud_fraction)
-        if c.rain is not None and precip > 0.0:
-            # A hand-set rain needs clouds (real hours already come with their own clouds).
-            minimum = float(m.get("min_cloud_when_raining", 0.8))
-            overcast = float(m.get("overcast_from_mm_h", 2.5))
-            cover = max(cover, minimum + (1.0 - minimum) * min(1.0, precip / overcast))
-
         air = temperature_c(c.temperature) if c.temperature is not None else base.temp_c
         wind = wind_m_s(c.wind) if c.wind is not None else max(base.wind_m_s, 0.0)
         wind_from = self.wind_from_by_month[local.month - 1]
+        ratio = float(m.get("snow_to_liquid_ratio", 10))
 
         # --- Rain or snow ----------------------------------------------------------
-        cold, warm = float(m.get("all_snow_below_c", 0.0)), float(m.get("all_rain_above_c", 2.0))
-        snow_share = clamp((warm - air) / (warm - cold)) if precip > 0 else 0.0
-        rain = precip * (1.0 - snow_share)
-        snow_water = precip * snow_share                       # mm of water per hour
-        ratio = float(m.get("snow_to_liquid_ratio", 10))
-        snowfall_cm_h = snow_water * ratio / 10.0
+        # No slider: what falls is split by the temperature (all snow <= 0 C, all rain >= 2 C).
+        # A rain slider stays rain; a snow slider is snow only where it is cold enough.
+        precip = rain_mm_h(c.rain) if c.rain is not None else max(base.precip_mm_h, 0.0)
+        snow_share, rain, snow_water, snowfall_cm_h = split_precipitation(precip, air, m)
+        if c.rain is not None:
+            rain, snow_water = precip, 0.0
+        if c.snow is not None:
+            water = snow_cm_h(c.snow) * 10.0 / ratio
+            share = split_precipitation(1.0, air, m)[0]
+            snow_water, rain = water * share, rain + water * (1.0 - share)
+        if c.rain is not None or c.snow is not None:
+            precip = rain + snow_water
+            snow_share = snow_water / precip if precip > 0 else 0.0
+            snowfall_cm_h = snow_water * ratio / 10.0
+
+        cover = cloud_percent(c.cloud) / 100.0 if c.cloud is not None else clamp(base.cloud_fraction)
+        if (c.rain is not None or c.snow is not None) and precip > 0.0:
+            # A hand-set rain or snow needs clouds (real hours already come with their own clouds).
+            minimum = float(m.get("min_cloud_when_raining", 0.8))
+            overcast = float(m.get("overcast_from_mm_h", 2.5))
+            cover = max(cover, minimum + (1.0 - minimum) * min(1.0, precip / overcast))
 
         # --- Sunlight through broken clouds -----------------------------------------
         # Two states: in a gap the sun's beam gets through; under a cloud only sky
@@ -365,7 +416,8 @@ class LiveWeather:
         # split into beam and diffuse with DISC. A cloud or rain slider uses
         # Kasten & Czeplak for the chosen cover instead.
         cos_z = max(math.cos(math.radians(sky.sun.apparent_zenith)), 0.0)
-        measured = c.cloud is None and c.rain is None and base.clear_sky_index is not None
+        no_snow_slider = c.snow is None or snow_cm_h(c.snow) < 0.05
+        measured = c.cloud is None and c.rain is None and no_snow_slider and base.clear_sky_index is not None
         if sky.ghi_clear <= 0.0:
             dni_sun = dhi = 0.0
         elif measured:

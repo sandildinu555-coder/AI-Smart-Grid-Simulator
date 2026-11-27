@@ -61,6 +61,19 @@ weather:
   cloud_speed_factor: 1.5     # clouds move ~1.5x faster than the surface wind
   tile_size_m: 100            # one map tile is about 100 m
 
+  # How far you can see (km): the CONTROLS window's haze and fog (drawing only).
+  # Koschmieder: visibility V = 3.912 / extinction, and extinctions add up, so
+  # 1/V = 1/V_air + 1/V_rain + 1/V_snow. ASSUMPTIONS, fitted to the usual rules of thumb:
+  #   dry clear air ~40 km, very humid hazy air ~8 km;
+  #   rain V = 10 R^-0.6 km (light 1 mm/h ~10 km, heavy 25 mm/h ~1.5 km);
+  #   snow V = 1.0 S^-0.75 km for S cm/h (1 cm/h ~1 km). Snow cuts visibility far more
+  #   than rain for the same water (Rasmussen et al. 1999, J. Appl. Meteor. 38:1542).
+  visibility_km:
+    dry_air: 40.0
+    humid_air: 8.0             # at 100 % relative humidity (straight line from 60 %)
+    rain: [10.0, -0.6]         # [a, b]: V = a x (mm/h)^b
+    snow: [1.0, -0.75]         # [a, b]: V = a x (cm/h)^b
+
 # The weather service (world side, src/smart_grid/virtual_city_engine/weather_service.py).
 # Every day at issue_hour_local (Houston time) it issues a day-ahead forecast for
 # the next hours_ahead hours = the recorded weather + a realistic forecast error.

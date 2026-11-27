@@ -4,8 +4,10 @@ Built in steps (docs/walkthrough.md):
   step 1  ReplayWeather: real Houston hours from the Dream City dataset
           (data_for_city/processed/), at any moment
   step 2  tile_hour: every house tile's demand, rooftop solar and net load
-  step 4  VirtualCityEngine: the whole town per hour, slider overrides
+  step 4  VirtualCityEngine: the whole town per hour, weather overrides
   step 5  generate mode: weather from weather_generator.GeneratedWeather
+  7B      two more overrides for the what-if (control_room/what_if.py): a
+          temperature OFFSET and SNOW (which covers the solar panels)
 
 Engine side: never imports Pygame.
 """
@@ -142,7 +144,15 @@ def tile_hour(tiles, fleet, hour_weather, town_houses_kw: float) -> pd.DataFrame
 FACILITIES_CSV = ROOT / "data_for_city" / "processed" / "dream_city_facilities_hourly_2022_2024.csv"
 DEMAND_MODEL = ROOT / "models" / "demand_model.joblib"
 WEATHER_COLUMNS = ("temp_c", "humidity_pct", "precip_mm", "cloud_pct", "solar_w_m2", "wind_m_s")
-SLIDER_COLUMNS = {"temperature": "temp_c", "cloud": "cloud_pct", "rain": "precip_mm", "wind": "wind_m_s"}
+SLIDER_COLUMNS = {"temperature": "temp_c", "cloud": "cloud_pct", "rain": "precip_mm", "wind": "wind_m_s",
+                  "temperature_offset": "temp_offset_c", "snow": "snow_cm_h"}
+# Overrides that are not a dataset column (Stage 7B, the what-if):
+#   temp_offset_c  added to every hour's temperature, so nights stay cooler than afternoons
+#   snow_cm_h      snowfall held at this rate (cm of snow per hour)
+EXTRA_OVERRIDES = ("temp_offset_c", "snow_cm_h")
+# WHY a fixed order: the temperature must be final before snow asks "is it cold enough to snow?".
+OVERRIDE_ORDER = ("temp_c", "temp_offset_c", "cloud_pct", "precip_mm", "wind_m_s", "humidity_pct", "solar_w_m2",
+                  "snow_cm_h")
 DATASET_HOUSES = 2000          # the dataset's own house count (config/dataset.yaml houses.count)
 HISTORY = 168                  # hours of weather the demand model looks back over
 
@@ -255,6 +265,7 @@ class VirtualCityEngine:
         self.overrides = {}            # weather column -> value in real units
         self.override_since = {}       # weather column -> first UTC hour it applies
         self._cache = {}
+        self._weather_settings = self._snow_model = None       # read on first use (rain or snow, panel snow)
         first = self.table.index[0]
         self.hour = self._clamp(pd.Timestamp(start).tz_convert("UTC").floor("h") if start is not None else first)
 
@@ -285,10 +296,12 @@ class VirtualCityEngine:
         self._cache.clear()
 
     def set_override(self, name, value, since_utc=None):
-        """A slider sets (value in real units) or releases (None) one weather value.
-        name: "temperature", "cloud", "rain", "wind" (or the column name)."""
+        """Set (value in real units) or release (None) one weather value.
+        name: "temperature", "cloud", "rain", "wind", "temperature_offset", "snow"
+        (or the column name). The real city never gets one (modes.py); the what-if's
+        copy of the engine does (control_room/what_if.py)."""
         column = SLIDER_COLUMNS.get(name, name)
-        if column not in WEATHER_COLUMNS:
+        if column not in WEATHER_COLUMNS and column not in EXTRA_OVERRIDES:
             raise ValueError(f"unknown weather value {name!r}")
         if value is None:
             self.overrides.pop(column, None)
@@ -341,20 +354,55 @@ class VirtualCityEngine:
             return self.generator.history(hour, HISTORY)
         return self.table.loc[:hour, list(WEATHER_COLUMNS)].iloc[-HISTORY:]
 
+    def _settings(self):
+        """config/city.yaml weather: (rain or snow) and config/solar.yaml snow_model:."""
+        if self._weather_settings is None:
+            import yaml
+
+            from smart_grid.core.conditions import load_weather_settings
+            from smart_grid.core.site import CONFIG_DIR
+            self._weather_settings = load_weather_settings()
+            with open(CONFIG_DIR / "solar.yaml", encoding="utf-8") as file:
+                self._snow_model = yaml.safe_load(file)["snow_model"]
+        return self._weather_settings, self._snow_model
+
+    def _snow_share(self, temp_c):
+        """How much of what falls is snow at this temperature (0..1), the project's one rule."""
+        from smart_grid.core.conditions import split_precipitation
+        return split_precipitation(1.0, float(temp_c), self._settings()[0])[0]
+
     def _with_overrides(self, history: pd.DataFrame) -> pd.DataFrame:
         """The same hours with each override applied from the hour it was set.
-        A cloud or rain slider also resets the sunlight to Kasten & Czeplak's."""
+        A cloud, rain or snow override also resets the sunlight to Kasten & Czeplak's.
+
+        Snow (cm/h) adds its WATER to the precipitation (10 cm of snow = 1 cm of
+        water, config/city.yaml snow_to_liquid_ratio), so the demand model and the
+        clouds see it, and it needs clouds like rain does."""
         history = history.copy()
         sky_changed = np.zeros(len(history), dtype=bool)
-        for column, value in self.overrides.items():
+        wet = None
+        for column in OVERRIDE_ORDER:
+            if column not in self.overrides:
+                continue
+            value = self.overrides[column]
             active = history.index >= self.override_since[column]
-            history.loc[active, column] = value
-            if column in ("cloud_pct", "precip_mm"):
-                sky_changed |= active
+            if column == "temp_offset_c":
+                history.loc[active, "temp_c"] = history.loc[active, "temp_c"] + value
+            elif column == "snow_cm_h":
+                ratio = float(self._settings()[0].get("snow_to_liquid_ratio", 10))
+                history.loc[active, "precip_mm"] = history.loc[active, "precip_mm"] + value * 10.0 / ratio
+                if value > 0:                   # WHY: "no snow" must not swap the measured sunlight for a formula
+                    sky_changed |= active
+            else:
+                history.loc[active, column] = value
+                if column in ("cloud_pct", "precip_mm"):
+                    sky_changed |= active
+            if column in ("precip_mm", "snow_cm_h"):
+                wet = active if wet is None else wet | active
         if sky_changed.any():
             rows = history.index[sky_changed]
             cover = history.loc[rows, "cloud_pct"].to_numpy() / 100.0
-            if "precip_mm" in self.overrides:
+            if wet is not None:
                 rain = history.loc[rows, "precip_mm"].to_numpy()
                 cover = np.where(rain > 0, np.maximum(cover, 0.8 + 0.2 * np.minimum(1.0, rain / 2.5)), cover)
             history.loc[rows, "cloud_pct"] = cover * 100.0
@@ -364,6 +412,39 @@ class VirtualCityEngine:
             history.loc[rows, "solar_w_m2"] = clear.to_numpy() * (1.0 - 0.75 * cover ** 3.4)
         return history
 
+    def _rain_and_snow(self, weather: dict, overridden: tuple) -> dict:
+        """This hour's rain (mm/h), snow (cm/h) and the share of the panels under snow.
+
+        No override: what falls is split by the temperature (all snow at or below 0 C,
+        all rain from 2 C: core.conditions.split_precipitation).
+        A RAIN override stays rain (below 0 C that is freezing rain, as in Houston's
+        February 2021 and 2023 ice storms). A SNOW override is snow only where it is
+        cold enough: in warmer hours the same water falls as rain.
+        """
+        from smart_grid.core.conditions import split_precipitation
+
+        settings, snow_model = self._settings()
+        precip, temp = max(float(weather["precip_mm"]), 0.0), float(weather["temp_c"])
+        if "snow_cm_h" in overridden:
+            ratio = float(settings.get("snow_to_liquid_ratio", 10))
+            water = self.overrides["snow_cm_h"] * 10.0 / ratio
+            snow_water = water * self._snow_share(temp)
+            rain, snow_cm_h = precip - snow_water, snow_water * ratio / 10.0
+        elif "precip_mm" in overridden:
+            rain, snow_cm_h = precip, 0.0
+        else:
+            _, rain, _, snow_cm_h = split_precipitation(precip, temp, settings)
+        # ASSUMPTION: panels under falling snow are covered in proportion to the snowfall, fully
+        # from 1 cm/h (NREL, Marion et al. 2013: config/solar.yaml snow_model.bury_above_cm_per_h).
+        # WHY nothing slides off: the what-if holds the snow for every hour, so a new layer keeps
+        # falling; a covered panel gives almost nothing, because a centimetre or two of snow blocks
+        # nearly all the light. Only an override covers panels: the recorded and generated years
+        # keep their own sunlight (Houston's real snow hours are already in it).
+        cover = 0.0
+        if "snow_cm_h" in overridden:
+            cover = min(1.0, snow_cm_h / float(snow_model["bury_above_cm_per_h"]))
+        return {"rain_mm_h": max(rain, 0.0), "snow_cm_h": snow_cm_h, "panel_snow": cover}
+
     def _compute(self, hour) -> CityState:
         from smart_grid.solar.rooftop_solar import weather_for_hour
 
@@ -371,6 +452,7 @@ class VirtualCityEngine:
         effective = self._with_overrides(base) if self.overrides else base
         weather = effective.iloc[-1].to_dict()
         overridden = tuple(sorted(c for c, since in self.override_since.items() if hour >= since))
+        weather.update(self._rain_and_snow(weather, overridden))
         # The model (and PyTorch) only loads when something needs it: a slider or generate mode.
         model = self.demand_model if (overridden or self.mode == "generate") else None
 
@@ -402,7 +484,7 @@ class VirtualCityEngine:
         year = hour.tz_convert(self.site.zone).year
         dc = data_center.power_kw(weather["temp_c"], data_center.it_capacity_kw(year))
         sky = weather_for_hour(self.site, hour, weather["solar_w_m2"], weather["temp_c"], weather["wind_m_s"])
-        output = self.fleet.update(sky)
+        output = self.fleet.update(sky, snow_cover=weather["panel_snow"] or None)
         solar = np.array([output.tile_ac_kw[t] for t in self.tiles.ids])
         demand = town * self.tiles.weights
         tiles = pd.DataFrame({"homes": self.tiles.homes, "demand_kw": demand, "solar_kw": solar,

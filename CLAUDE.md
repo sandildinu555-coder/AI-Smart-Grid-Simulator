@@ -49,8 +49,9 @@ The Dream City dataset: three real years (2022-2024) of hourly Houston weather (
 Three tabs at the top:
 
 - City: animated, with day and night. 1 real minute = 1 sim hour. Click a house tile to see its live power use. Scroll to zoom; no time controls here.
-- Graphs: supply vs demand, frequency, reactor output, flywheel speed, battery charge.
-- Control Panel: three modes, REPLAY | LIVE | SCENARIO. REPLAY (default) plays the recorded 2022-2024 data from 1 Jan 2022, with no sliders. LIVE starts at the laptop's clock on LSTM weather, with sliders for cloud, rain, wind and temperature (0–100). SCENARIO is coming soon.
+- Graphs: one scrollable page of the last 24 h (supply, demand, nuclear, solar, flywheels, battery charge and current, frequency, weather), with the CONTROLS what-if window.
+- Control Panel: three modes, REPLAY | LIVE | SCENARIO. REPLAY (default) plays the recorded 2022-2024 data from 1 Jan 2022. LIVE starts at the laptop's clock on LSTM weather. Neither has weather sliders (you can't change the weather of a running grid); the panel reads out the weather, the brain's forecast vs actual, today's energy and the plan. SCENARIO is coming soon.
+- The what-if (Graphs tab, CONTROLS): sliders for temperature, clouds, wind, rain and snow (0–100) re-run the last 24 h on a COPY of the world and the brain; the real city never changes.
 
 Tech: Python and Pygame, all in one language. The simulation engine and the Pygame drawing code stay in separate files, so a web front end (FastAPI) could replace Pygame later without touching the engine. SQLite logs history later.
 
@@ -210,6 +211,7 @@ The grid brain (Sandil's project) was built in five stages, then put inside the 
 | 4 | — | Algorithm 2, `grid_brain/control_algorithm.py` |
 | 5 | `python scripts/run_brain_scenarios.py` | nine stress tests (with h2, one module tripping) and `docs/brain_report.md` |
 | 6 | `python app.py` | the brain runs Dream City every simulated second, in REPLAY and LIVE (`src/smart_grid/control_room/`) |
+| 7 | `python app.py` | a read-only Control Panel, a scrollable Graphs page, and the what-if: a copy of the world + brain re-run with other weather (`control_room/what_if.py`) |
 
 THE BIG RULE: the city is a black box to the brain. Rule 6 below says how the code enforces it.
 
@@ -244,7 +246,8 @@ Smart Grid Simulator/
 │   ├── grid_assets/            # the equipment (world side): nuclear_plant, battery, flywheels,
 │   │                           # grid_frequency, breakers, grid, world
 │   ├── grid_brain/             # the brain: brain_data, nuclear_forecast, control_algorithm
-│   └── control_room/           # the app's wiring (world <-> brain): city_signal, brain_feed, live_grid
+│   └── control_room/           # the app's wiring (world <-> brain): city_signal, brain_feed, live_grid,
+│                               # grid_report, what_if
 ├── ui/                         # Pygame: camera and every drawing file
 ├── tests/                      # mirrors src/, ui/ and scripts/
 ├── data_for_city/              # data card + figures (raw/, processed/ are git-ignored)
@@ -260,11 +263,13 @@ Smart Grid Simulator/
 Three tabs at the top: City, Graphs, Control Panel.
 
 - City: animated day and night; click a house tile (100 homes) to see its homes, electricity demand, solar generation, panel size, sky above and size factor. Click the nuclear plant, the flywheel storage or the battery for their live numbers (modules running, setpoint, rpm and rad/s, charge against the 30 % reserve line). The GRID panel (bottom right) shows the frequency, every source, the demand, the balance and the brain's mode and last decision; the top bar shows the frequency. Scroll-wheel zoom; time is controlled only from the Control Panel.
-- Graphs: the last 24 simulated hours, one point a minute: frequency, sources stacked against demand, the three flywheel speeds, battery charge.
+- Graphs: one scrollable page of the last 24 simulated hours, one point a minute, every chart on the same time axis: supply (stacked) and demand (houses, data center, utilities, total); nuclear vs setpoint with floor and rated lines, rooftop solar produced and curtailed, the three flywheel speeds; battery charge and battery current (kA, # ASSUMPTION 1,000 V DC bus); the grid frequency; the weather (temperature, clouds + sunlight, rain + snow, wind). CONTROLS (top right) opens the what-if window.
+- The what-if (`src/smart_grid/control_room/what_if.py`, `ui/controls_window.py`): the window shows the city in the chosen weather (cloud layer and shadows, rain, snow with white ground and roofs, haze/fog) and has TEMPERATURE, CLOUDS, WIND, RAIN and SNOW sliders (sunlight is a read-out). APPLY starts a COPY of the world and the brain from the live grid's snapshot ~24 h back (it saves one every 15 min) and re-runs to now in 30 s steps (the brain every 30 s, the fast loop at its settled value: `GridEquipment.coarse_step`), ~5 s, then follows the real clock. Temperature shifts every hour by the same difference (keeps day and night); clouds, rain, snow and wind are held. The graphs show only the what-if under a banner until RESET TO REAL VALUES. The real city, Control Panel and brain log never change (tested byte for byte).
 - The brain runs every simulated second with 0.1 s physics, like the stress tests (`src/smart_grid/control_room/live_grid.py`). If a frame can't keep up (a high speed), the clock slows itself and the screen says "brain-limited speed". The Control Panel shows the brain's last 5 decisions.
-- Control Panel has three modes, in this order: REPLAY | LIVE | SCENARIO. PAUSE, −, speed, + and RESET work in REPLAY and LIVE. The logic is in `src/smart_grid/virtual_city_engine/modes.py`.
-- REPLAY (default): recorded weather and electricity plus the data center formula. Starts at `simulation.replay_start` (2022-01-01 00:00 Houston), and pressing REPLAY always restarts there. No weather sliders. Pauses at the end of the data ("End of recorded data.").
-- LIVE: starts at the laptop's clock (shown in its own zone, with Houston's time beside it). Weather from the weather LSTM, electricity from the demand model plus the data center formula. Sliders for cloud, rain, wind and temperature (0–100) override the weather until AUTO or RESET TO REALISTIC; the city must react realistically. `python app.py --mode live --generator analog` uses analog days instead, for comparisons.
+- Control Panel has three modes, in this order: REPLAY | LIVE | SCENARIO. PAUSE, −, speed, + and RESET work in REPLAY and LIVE. The logic is in `src/smart_grid/virtual_city_engine/modes.py`. Below them, read-only: current weather, the brain's forecast vs actual, today's energy (MWh), the plan, and the brain's last 5 decisions (`src/smart_grid/control_room/grid_report.py`).
+- REPLAY (default): recorded weather and electricity plus the data center formula. Starts at `simulation.replay_start` (2022-01-01 00:00 Houston), and pressing REPLAY always restarts there. Pauses at the end of the data ("End of recorded data.").
+- LIVE: starts at the laptop's clock (shown in its own zone, with Houston's time beside it). Weather from the weather LSTM, electricity from the demand model plus the data center formula. `python app.py --mode live --generator analog` uses analog days instead, for comparisons.
+- Neither mode has weather sliders: the real city always runs on its own weather. Changing the weather is the what-if's job (on a copy).
 - SCENARIO (coming soon, shown disabled): pick a date and time, set the sliders, and trigger events (house fire, building collapse, data center trip, cyber attack with fake meter data).
 
 ### Tech stack
