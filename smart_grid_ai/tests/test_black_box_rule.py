@@ -1,21 +1,23 @@
-"""THE BIG RULE: the grid brain never looks inside the city.
+"""THE BIG RULE: the AI never looks inside the city.
 
-The brain (smart_grid_ai/ and the scripts that train or run it) may use:
+The AI (smart_grid_ai/: every .py in it except its tests/, which are the
+examiners, not the AI) may use:
   - its own package, smart_grid_ai;
-  - the neutral brain <-> world messages, bridge.city_ai_messages;
+  - the neutral AI <-> city messages, bridge.city_ai_messages;
   - outside libraries (numpy, pandas, torch, scikit-learn, yaml, matplotlib...).
-It may read smart_grid_ai/data_for_the_ai/, smart_grid_ai/settings/brain.yaml and
-bridge/settings/grid.yaml: nothing else.
+It may read its own folder (smart_grid_ai/) and bridge/settings/grid.yaml: nothing else.
 
 Each test FAILS if the rule is broken:
-  1. a brain file imports any other project module (the city's engine, the
-     grid equipment, the solar model, the city's core modules, the app, the screens);
-  2. a brain file names a city file in its code (dream_city/settings/city.yaml,
-     dream_city/data_to_train_the_city/...);
-  3. importing the brain in a fresh Python drags a city module in through a
-     side door (an allowed module that imports a forbidden one);
+  1. an AI file imports any other project module (anything in dream_city, any
+     bridge module except bridge.city_ai_messages, the app);
+  2. an AI file names a city file or folder in its code (city.yaml, dream_city/...);
+  3. importing the whole AI in a fresh Python drags a city module, another bridge
+     module or Pygame in through a side door (an allowed module that imports a forbidden one);
   4. the forecaster touches the area meters (they are for locating faults only).
-The last tests prove the checker itself catches each kind of break.
+The checker tests prove the checker itself catches each kind of break.
+  5. The other side of the wall: no dream_city file (except its tests) imports the
+     AI, or any bridge module except bridge.city_ai_messages; and the control room
+     (bridge/control_room/) draws nothing.
 """
 
 import ast
@@ -25,28 +27,38 @@ from pathlib import Path
 
 import pytest
 
-from smart_grid_ai.folders import ROOT
+from smart_grid_ai.folders import ROOT, SMART_GRID_AI
 
-AI = ROOT / "smart_grid_ai"
-BRAIN_PACKAGE = [AI / "__init__.py", AI / "ai_data_loader.py", AI / "control_algorithm" / "control_algorithm.py",
-                 AI / "nuclear_forecaster" / "nuclear_forecaster.py"]     # the old grid_brain/*.py, moved
-BRAIN_SCRIPTS = [AI / "nuclear_forecaster" / "train_nuclear_forecaster.py"]          # brain-side scripts (more come later)
-FORECASTER_FILES = [AI / "nuclear_forecaster" / "nuclear_forecaster.py",
-                    AI / "nuclear_forecaster" / "train_nuclear_forecaster.py"]
+AI_TESTS = SMART_GRID_AI / "tests"                    # the examiners: not the AI's code
+FORECASTER = SMART_GRID_AI / "nuclear_forecaster"     # Algorithm 1: never touches the area meters
+DREAM_CITY = ROOT / "dream_city"
+CONTROL_ROOM = ROOT / "bridge" / "control_room"
 
-ALLOWED = ("smart_grid_ai", "bridge.city_ai_messages")
-PROJECT = ("dream_city", "smart_grid_ai", "bridge", "app", "tests")            # top-level names that are OUR code
-CITY_FILES = ("city.yaml", "dataset.yaml", "solar.yaml", "data_to_train_the_city", "dream_city_",
-              "dream_city", "power_equipment")
-
-
-def module_name(path: Path) -> str:
-    """smart_grid_ai/nuclear_forecaster/nuclear_forecaster.py -> smart_grid_ai.nuclear_forecaster.nuclear_forecaster"""
-    return ".".join(path.relative_to(ROOT).with_suffix("").parts)
+MESSAGES = "bridge.city_ai_messages"                  # the only bridge module either side may import
+ALLOWED = ("smart_grid_ai", MESSAGES)
+PROJECT = ("dream_city", "smart_grid_ai", "bridge", "app", "tests")      # top-level names that are OUR code
+CITY_FILES = ("city.yaml", "dataset.yaml", "solar.yaml", "dream_city", "data_to_train_the_city",
+              "clean_dataset", "raw_downloads", "power_equipment", "time_and_sky", "town_map",
+              "electricity_use", "solar_panels", "city_drawing")
 
 
-def brain_files() -> list[Path]:
-    return sorted(BRAIN_PACKAGE) + [path for path in BRAIN_SCRIPTS if path.exists()]
+def python_files(folder: Path, leave_out: Path | None = None) -> list[Path]:
+    """Every .py file in `folder` and its subfolders, except those inside `leave_out`."""
+    return sorted(p for p in folder.rglob("*.py")
+                  if "__pycache__" not in p.parts and (leave_out is None or leave_out not in p.parents))
+
+
+def ai_files() -> list[Path]:
+    return python_files(SMART_GRID_AI, leave_out=AI_TESTS)
+
+
+def package_of(path: Path) -> str:
+    """The package a file sits in, e.g. smart_grid_ai/nuclear_forecaster/x.py -> smart_grid_ai.nuclear_forecaster."""
+    return ".".join(path.relative_to(ROOT).parent.parts)
+
+
+def file_id(path: Path) -> str:
+    return path.relative_to(ROOT).as_posix()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -56,8 +68,8 @@ def brain_files() -> list[Path]:
 def imported_names(source: str, package: str = "smart_grid_ai") -> list[str]:
     """Everything a file imports, as full dotted names.
 
-    `from dream_city.town_map import city_layout` gives "dream_city.town_map.city_layout", so a
-    forbidden module can't hide behind its allowed parent package. Relative
+    `from dream_city.town_map import city_layout` gives "dream_city.town_map.city_layout",
+    so a forbidden module can't hide behind its parent package. Relative
     imports (`from ..x import y`) are resolved against `package`.
     """
     names = []
@@ -74,10 +86,18 @@ def imported_names(source: str, package: str = "smart_grid_ai") -> list[str]:
     return names
 
 
-def forbidden_imports(source: str) -> list[str]:
-    """The project modules a brain file imports that it isn't allowed to."""
-    return [name for name in imported_names(source)
-            if name.split(".")[0] in PROJECT and not name.startswith(ALLOWED)]
+def is_ai_or_messages(name: str) -> bool:
+    """smart_grid_ai and its modules (not its tests), or the messages."""
+    if name == MESSAGES or name.startswith(MESSAGES + "."):
+        return True
+    return ((name == "smart_grid_ai" or name.startswith("smart_grid_ai."))
+            and not name.startswith("smart_grid_ai.tests"))
+
+
+def forbidden_imports(source: str, package: str = "smart_grid_ai") -> list[str]:
+    """The project modules an AI file imports that it isn't allowed to."""
+    return [name for name in imported_names(source, package)
+            if name.split(".")[0] in PROJECT and not is_ai_or_messages(name)]
 
 
 def code_strings(source: str) -> list[str]:
@@ -95,7 +115,7 @@ def code_strings(source: str) -> list[str]:
 
 
 def forbidden_text(source: str) -> list[str]:
-    """City file names written in the code (not in docstrings)."""
+    """City file and folder names written in the code (not in docstrings)."""
     return [text for text in code_strings(source) if any(name in text for name in CITY_FILES)]
 
 
@@ -115,30 +135,30 @@ def code_words(source: str) -> list[str]:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 1-2. Every brain file: only allowed imports, no city files in its code
+# 1-2. Every AI file: only allowed imports, no city files in its code
 # ═══════════════════════════════════════════════════════════════════════════
 
 def test_there_is_a_brain_to_check():
-    assert len(brain_files()) >= 3                       # __init__, ai_data_loader, nuclear_forecaster (+ scripts)
+    assert len(ai_files()) >= 3                       # ai_data_loader, the forecaster, the control algorithm...
 
 
-@pytest.mark.parametrize("path", brain_files(), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", ai_files(), ids=file_id)
 def test_brain_file_imports_nothing_from_the_city(path):
-    assert forbidden_imports(path.read_text(encoding="utf-8")) == []
+    assert forbidden_imports(path.read_text(encoding="utf-8"), package_of(path)) == []
 
 
-@pytest.mark.parametrize("path", brain_files(), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", ai_files(), ids=file_id)
 def test_brain_file_names_no_city_file(path):
     assert forbidden_text(path.read_text(encoding="utf-8")) == []
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 3. No side doors: import the whole brain in a fresh Python, list what loaded
+# 3. No side doors: import the whole AI in a fresh Python, list what loaded
 # ═══════════════════════════════════════════════════════════════════════════
 
 def test_importing_the_brain_loads_no_city_module():
-    modules = [module_name(p) for p in sorted(BRAIN_PACKAGE) if p.stem != "__init__"]
-    modules += [module_name(p) for p in BRAIN_SCRIPTS if p.exists()]
+    modules = [".".join(p.relative_to(ROOT).with_suffix("").parts) for p in ai_files()]
+    modules = [m[: -len(".__init__")] if m.endswith(".__init__") else m for m in modules]
     code = ("import importlib, sys\n"
             + "".join(f"importlib.import_module({m!r})\n" for m in modules)
             + "print('\\n'.join(sorted(sys.modules)))")
@@ -146,9 +166,8 @@ def test_importing_the_brain_loads_no_city_module():
     assert result.returncode == 0, result.stderr
     loaded = result.stdout.split()
     ours = [m for m in loaded if m.split(".")[0] in PROJECT]
-    allowed_parents = {"bridge"}                         # the package that holds bridge.city_ai_messages
-    side_doors = [m for m in ours if m not in allowed_parents and not m.startswith(ALLOWED)
-                  and m not in {module_name(p) for p in BRAIN_SCRIPTS}]
+    allowed_parents = {"bridge"}                        # the package that holds the messages
+    side_doors = [m for m in ours if m not in allowed_parents and not is_ai_or_messages(m)]
     assert side_doors == []
     assert "pygame" not in loaded
 
@@ -157,7 +176,7 @@ def test_importing_the_brain_loads_no_city_module():
 # 4. The forecaster never touches the area meters
 # ═══════════════════════════════════════════════════════════════════════════
 
-@pytest.mark.parametrize("path", [p for p in FORECASTER_FILES if p.exists()], ids=lambda p: p.name)
+@pytest.mark.parametrize("path", python_files(FORECASTER), ids=file_id)
 def test_the_forecaster_never_touches_the_area_meters(path):
     words = code_words(path.read_text(encoding="utf-8"))
     assert [w for w in words if "area_meter" in w] == []
@@ -193,7 +212,7 @@ def test_the_checker_allows_the_brain_its_own_modules(fine):
 def test_the_checker_catches_a_city_file_in_code_but_not_in_a_docstring():
     assert forbidden_text("path = ROOT / 'dream_city' / 'settings' / 'city.yaml'")
     assert forbidden_text("df = read_csv('dream_city/data_to_train_the_city/clean_dataset/x.csv')")
-    assert forbidden_text('"""This brain never reads dream_city/settings/city.yaml."""') == []
+    assert forbidden_text('"""This AI never reads dream_city/settings/city.yaml."""') == []
 
 
 def test_the_checker_catches_the_forecaster_reading_area_meters():
@@ -202,31 +221,24 @@ def test_the_checker_catches_the_forecaster_reading_area_meters():
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 5. The other side of the wall: the world never imports the brain
-#    (only the wiring may join them: bridge/run_stress_tests.py and
+# 5. The other side of the wall: the city never imports the AI
+#    (only the bridge may join them: bridge/run_stress_tests.py and
 #    bridge/control_room/, the app's control room)
 # ═══════════════════════════════════════════════════════════════════════════
 
-CITY = ROOT / "dream_city"
-WORLD_FILES = [CITY / "__init__.py", CITY / "city_engine.py", CITY / "run_modes.py",      # the old virtual_city_engine/
-               CITY / "electricity_use" / "data_center_power.py", CITY / "electricity_use" / "electricity_demand_mlp.py",
-               CITY / "electricity_use" / "house_tiles.py", CITY / "weather" / "weather_generator.py",
-               CITY / "weather" / "weather_lstm.py", CITY / "weather" / "weather_forecast_service.py",
-               CITY / "weather" / "weather_quality_checks.py"]
-WORLD_FILES += sorted((CITY / "power_equipment").glob("*.py"))                                # the old grid_assets/
-CONTROL_ROOM = ROOT / "bridge" / "control_room"
-
-
-@pytest.mark.parametrize("path", WORLD_FILES, ids=lambda p: f"{p.parent.name}/{p.name}")
+@pytest.mark.parametrize("path", python_files(DREAM_CITY, leave_out=DREAM_CITY / "tests"), ids=file_id)
 def test_the_world_imports_neither_the_brain_nor_the_control_room(path):
-    package = ".".join(path.relative_to(ROOT).parent.parts)
-    names = imported_names(path.read_text(encoding="utf-8"), package)
-    assert not [n for n in names if n.startswith(("smart_grid_ai", "bridge.control_room"))]
+    """No Dream City file imports the AI, or any bridge module (the control room, the screens...)
+    except the messages, bridge.city_ai_messages."""
+    names = imported_names(path.read_text(encoding="utf-8"), package_of(path))
+    assert not [n for n in names if n == "smart_grid_ai" or n.startswith("smart_grid_ai.")]
+    assert not [n for n in names
+                if (n == "bridge" or n.startswith("bridge.")) and not (n == MESSAGES or n.startswith(MESSAGES + "."))]
 
 
-@pytest.mark.parametrize("path", sorted(CONTROL_ROOM.glob("*.py")), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", python_files(CONTROL_ROOM), ids=file_id)
 def test_the_control_room_draws_nothing(path):
-    """The wiring is engine side too: no Pygame, no screens (a web front end could replace them)."""
-    names = imported_names(path.read_text(encoding="utf-8"), "bridge.control_room")
+    """The wiring is engine side too: no Pygame, no screens, no city drawing (a web front end could replace them)."""
+    names = imported_names(path.read_text(encoding="utf-8"), package_of(path))
     assert not [n for n in names if n.split(".")[0] == "pygame"
-                or n.startswith(("dream_city.city_drawing", "bridge.screens"))]
+                or n.startswith(("bridge.screens", "dream_city.city_drawing"))]
