@@ -1269,3 +1269,25 @@ The reactor moves far less: it no longer ramps up to feed a battery that is alre
 More clouds: less solar, and the reactor makes the difference. Hotter: more air conditioning and data-center cooling, so ~2.5 MW more demand.
 
 **The CONTROLS window's picture:** the cloud layer is the same cloud field that casts the shadows (thicker and greyer with more cover). Haze uses Koschmieder: hidden fraction = 1 - exp(-3.912 d / V). Visibility V comes from humidity, rain and snow (`config/city.yaml weather.visibility_km`, # ASSUMPTION rules of thumb; snow cuts visibility far more than rain, Rasmussen et al. 1999). For snow, the preview shows white ground and roofs at once, as if it had been falling for a few hours.
+
+## 2026-11-28 · Reorganized into dream_city / smart_grid_ai / bridge
+
+**Note for reading older entries:** every entry above this one uses the OLD paths (`src/smart_grid/...`, `config/`, `scripts/`, `ui/`, `tests/`, `models/`, `data_for_city/`, `data_for_brain/`). They are history, so they were not rewritten. `docs/file_moves_2026-11-28.md` says where every old file went.
+
+**What changed:** only where files live, their names, and the addresses that point at them (imports, folder paths, the paths written in comments and messages). No logic and no number changed.
+- **`dream_city/`** is the virtual town, the test world, including the power machines the AI controls (`power_equipment/`).
+- **`smart_grid_ai/`** is the AI: the nuclear forecaster and the control algorithm.
+- **`bridge/`** joins the two: the messages (`city_ai_messages.py`), the app's control room and screens, the meter-log export, the stress tests and the equipment sizing.
+- `app.py` stays at the top. Each part has its own `settings/` (the numbers) and `tests/`.
+
+**Why:**
+- **The black-box rule is visible in the folders.** Before, the brain sat in `src/smart_grid/grid_brain/`, next to the city's code in the same package, and only a test kept them apart. Now the city and the AI are separate top-level packages, and the one file both may import, `bridge/city_ai_messages.py`, sits in neither.
+- **Things are easy to find.** Every file sits with its part, and its name says what it does (`city_signal.py` -> `city_meters.py`, `grid.py` -> `grid_physics.py`). Each folder's `__init__.py` docstring is a map of that folder.
+
+**How:**
+- **One `folders.py` per part.** It holds every path that part uses (ROOT, SETTINGS, DATASET_CSV, TRAINED_MODEL, ...). Before, nine scripts, five modules and four tests each counted `Path(__file__).parents[1]`, `[2]` or `[3]`; now if a folder moves, one line changes. `dream_city` and `smart_grid_ai` never import another part's `folders.py`: they only point at another part's file by path (both read `bridge/settings/grid.yaml`). `bridge/folders.py` may import the AI's, to find `smart_grid_ai/data_for_the_ai/`.
+- **The only settings value that changed** is `data.folder` in `smart_grid_ai/settings/brain.yaml` (`data_for_brain` -> `smart_grid_ai/data_for_the_ai`), because it is a folder path. A check compared every value of all five YAML files before and after.
+- **The black-box test** (`smart_grid_ai/tests/test_black_box_rule.py`, was `tests/grid_brain/test_boundary.py`) now checks every `.py` in `smart_grid_ai/` except its `tests/`, and every `.py` in `dream_city/` except its `tests/` (before: only the brain's package and the city's engine and equipment folders). The AI may import only `smart_grid_ai` and `bridge.city_ai_messages`; the city may import no AI module and no bridge module except the messages; `bridge/control_room/` draws nothing.
+- **The two saved models were re-labelled, not retrained.** A pickled `.joblib` file stores each object's class by its module address, so the old files asked for `smart_grid.grid_brain.nuclear_forecast` and `smart_grid.virtual_city_engine.demand_model`. A one-time script loaded each original with the old address mapped to the new one and saved it again. Same weights: the fingerprint before and after (every forecast and demand prediction, and a hash of every weight) is exactly equal. `weather_lstm.pt` stores plain tensors only, so it needed nothing.
+- **Install:** `pyproject.toml` now builds with hatchling and lists the three packages, so `pip install -e .` writes no `*.egg-info` folder into the project. `import smart_grid` now fails, so nothing can quietly use the old package.
+- **Proof that nothing else changed (`Desktop/reorg_check/`, outside the repo):** every test passed before and after (matched by name through the move table); the fingerprint of the city in REPLAY, both LIVE weather generators, the demand MLP and the nuclear forecaster is exactly equal; the nine stress tests give byte-for-byte the same logs, scorecards and figures; seeded screenshots of the City, Graphs and Control Panel tabs are equal pixel for pixel.

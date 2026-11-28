@@ -205,13 +205,13 @@ The grid brain (Sandil's project) was built in five stages, then put inside the 
 
 | Stage | Command | Output |
 | --- | --- | --- |
-| 1 | `python scripts/export_meter_log.py` | `data_for_brain/`: the brain's only data |
-| 2 | `python scripts/train_forecaster.py` | Algorithm 1, the nuclear-need forecast, and `docs/forecast_report.md` |
-| 3 | `python scripts/size_grid.py` | the equipment sizes |
-| 4 | — | Algorithm 2, `grid_brain/control_algorithm.py` |
-| 5 | `python scripts/run_brain_scenarios.py` | nine stress tests (with h2, one module tripping) and `docs/brain_report.md` |
-| 6 | `python app.py` | the brain runs Dream City every simulated second, in REPLAY and LIVE (`src/smart_grid/control_room/`) |
-| 7 | `python app.py` | a read-only Control Panel, a scrollable Graphs page, and the what-if: a copy of the world + brain re-run with other weather (`control_room/what_if.py`) |
+| 1 | `python bridge/export_meter_log.py` | `smart_grid_ai/data_for_the_ai/`: the brain's only data |
+| 2 | `python smart_grid_ai/nuclear_forecaster/train_nuclear_forecaster.py` | Algorithm 1, the nuclear-need forecast, and `smart_grid_ai/nuclear_forecaster/report/forecast_report.md` |
+| 3 | `python bridge/size_equipment.py` | the equipment sizes |
+| 4 | — | Algorithm 2, `smart_grid_ai/control_algorithm/control_algorithm.py` |
+| 5 | `python bridge/run_stress_tests.py` | nine stress tests (with h2, one module tripping) and `bridge/stress_test_results/stress_test_report.md` |
+| 6 | `python app.py` | the brain runs Dream City every simulated second, in REPLAY and LIVE (`bridge/control_room/`) |
+| 7 | `python app.py` | a read-only Control Panel, a scrollable Graphs page, and the what-if: a copy of the world + brain re-run with other weather (`bridge/control_room/what_if.py`) |
 
 THE BIG RULE: the city is a black box to the brain. Rule 6 below says how the code enforces it.
 
@@ -223,38 +223,52 @@ THE BIG RULE: the city is a black box to the brain. Rule 6 below says how the co
 4. Every physics and ML module has tests.
 5. Generated data and trained model files are not committed to git.
 6. The grid brain sees only what a real power company sees.
-   - `src/smart_grid/grid_brain/` imports nothing from the project except `smart_grid.core.grid_interface`.
-   - It reads only `data_for_brain/`, `config/brain.yaml` and `config/grid.yaml` (its own equipment's datasheets).
+   - `smart_grid_ai/` (all of it except its `tests/`) imports nothing from the project except `bridge.city_ai_messages`.
+   - It reads only `smart_grid_ai/data_for_the_ai/`, `smart_grid_ai/settings/brain.yaml` and `bridge/settings/grid.yaml` (its own equipment's datasheets).
    - It talks to the world only through `MeterReading`, `GridStatus` and `Command`.
-   - The world (`virtual_city_engine/`, `grid_assets/`) never imports the brain either; `scripts/run_brain_scenarios.py` and the app's `control_room/` wire them.
-   - `tests/grid_brain/test_boundary.py` fails if any of this is broken.
+   - The world (`dream_city/`, including the simulated equipment in `dream_city/power_equipment/`) never imports the brain either, nor any `bridge` module except `bridge.city_ai_messages`; `bridge/run_stress_tests.py` and the app's `bridge/control_room/` wire them.
+   - `smart_grid_ai/tests/test_black_box_rule.py` fails if any of this is broken.
 
 ### Folder layout
 
 ```
 Smart Grid Simulator/
 ├── app.py                      # entry point: python app.py
-├── config/                     # city.yaml (Houston site + layout), solar.yaml, dataset.yaml,
-│                               # brain.yaml (the brain's rules), grid.yaml (equipment datasheets)
-├── scripts/                    # build_dataset, validate_dataset, train_demand, train_weather,
-│                               # export_meter_log, train_forecaster, size_grid, run_brain_scenarios
-├── src/smart_grid/
-│   ├── core/                   # site, clock, astronomy, sky, conditions, clouds, city, network, grid_interface
-│   ├── solar/                  # rooftop_solar.py
-│   ├── virtual_city_engine/    # house_tiles, demand_model, engine, weather_generator, weather_lstm,
-│   │                           # weather_statistics, weather_service, modes, data_center
-│   ├── grid_assets/            # the equipment (world side): nuclear_plant, battery, flywheels,
-│   │                           # grid_frequency, breakers, grid, world
-│   ├── grid_brain/             # the brain: brain_data, nuclear_forecast, control_algorithm
-│   └── control_room/           # the app's wiring (world <-> brain): city_signal, brain_feed, live_grid,
-│                               # grid_report, what_if
-├── ui/                         # Pygame: camera and every drawing file
-├── tests/                      # mirrors src/, ui/ and scripts/
-├── data_for_city/              # data card + figures (raw/, processed/ are git-ignored)
-├── data_for_brain/             # the brain's data, exported from the city (git-ignored)
-├── models/                     # trained models (git-ignored)
-├── docs/                       # decisions.md, learning_log.md, walkthrough.md, forecast_report.md,
-│                               # brain_report.md, brain_logs/
+├── dream_city/                 # THE CITY, the test world (a black box to the brain), with its power machines:
+│   │                           # city_engine.py (the Virtual City Engine), run_modes.py (REPLAY / LIVE),
+│   │                           # folders.py (every path Dream City uses)
+│   ├── settings/               # city.yaml (Houston site + layout), dataset.yaml, solar.yaml
+│   ├── data_to_train_the_city/ # build_dataset, validate_dataset, data card + figures
+│   │                           # (raw_downloads/, clean_dataset/ are git-ignored)
+│   ├── time_and_sky/           # town_location, simulation_clock, sun_and_moon, sunlight, moving_clouds
+│   ├── town_map/               # city_layout, power_lines
+│   ├── weather/                # live_weather, weather_generator, weather_lstm, weather_quality_checks,
+│   │                           # weather_forecast_service, train_weather_lstm, trained_model/ (git-ignored)
+│   ├── electricity_use/        # house_tiles, electricity_demand_mlp, data_center_power,
+│   │                           # train_electricity_demand_mlp, show_house_tiles, trained_model/ (git-ignored)
+│   ├── solar_panels/           # rooftop_solar.py
+│   ├── power_equipment/        # the equipment (world side): nuclear_plant, battery, flywheels,
+│   │                           # grid_frequency, breakers, grid_physics, datasheet_reader, world_simulation
+│   ├── city_drawing/           # Pygame: camera and every drawing file of the town
+│   └── tests/
+├── smart_grid_ai/              # THE BRAIN (Sandil's AI): ai_data_loader.py, folders.py
+│   ├── settings/               # brain.yaml (the brain's rules)
+│   ├── data_for_the_ai/        # the brain's data, exported from the city (git-ignored)
+│   ├── nuclear_forecaster/     # Algorithm 1: nuclear_forecaster, train_nuclear_forecaster,
+│   │                           # trained_model/ (git-ignored), report/ (forecast_report.md + figures)
+│   ├── control_algorithm/      # Algorithm 2: control_algorithm
+│   └── tests/                  # includes test_black_box_rule.py (rule 6)
+├── bridge/                     # THE BRIDGE, everything that joins the two: city_ai_messages.py (the
+│   │                           # brain <-> world messages), export_meter_log, size_equipment,
+│   │                           # run_stress_tests, folders.py
+│   ├── settings/               # grid.yaml (equipment datasheets)
+│   ├── control_room/           # the app's wiring (world <-> brain): city_meters, ai_data_feed, live_grid,
+│   │                           # grid_report, what_if
+│   ├── screens/                # Pygame: control_panel, graphs, grid_panels, controls_window
+│   ├── stress_test_results/    # stress_test_report.md, logs/, figures/
+│   └── tests/
+├── docs/                       # decisions.md, learning_log.md, walkthrough.md, file_moves_2026-11-28.md,
+│                               # screenshots/
 └── CLAUDE.md
 ```
 

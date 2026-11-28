@@ -20,31 +20,35 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e .
-python scripts/build_dataset.py      # once: downloads ~125 MB of NASA and ERCOT data, ~5 min
-python scripts/train_demand.py       # once: the demand model LIVE and the what-if weather need
-python scripts/train_weather.py      # once: the LSTM weather generator and its judge (~13 min)
+python dream_city/data_to_train_the_city/build_dataset.py              # once: downloads ~125 MB of NASA and ERCOT data, ~5 min
+python dream_city/electricity_use/train_electricity_demand_mlp.py      # once: the demand model LIVE and the what-if weather need
+python dream_city/weather/train_weather_lstm.py                        # once: the LSTM weather generator and its judge (~13 min)
+python bridge/export_meter_log.py                                      # once: the AI's only data (~5 min)
+python smart_grid_ai/nuclear_forecaster/train_nuclear_forecaster.py    # once: the AI's nuclear forecaster (~7 min)
 python app.py
 ```
 
-`pip install -e .` installs the engine package in `src/smart_grid/`, so
-`import smart_grid` works from the app, the scripts, the tests and notebooks.
+`pip install -e .` installs the project's three parts, `dream_city`, `smart_grid_ai` and `bridge`, so
+`import dream_city` (and the other two) works from the app, the scripts, the tests and notebooks, from any folder.
+(The build tool is hatchling, so no `*.egg-info` folder appears in the project.)
 
 | Command | What it does |
 | --- | --- |
 | `python app.py` | the app in REPLAY: recorded data from 1 Jan 2022 00:00 |
 | `python app.py --mode live` | the app in LIVE: from the laptop's clock, on LSTM weather |
 | `python app.py --mode live --generator analog` | LIVE on analog-days weather instead (the baseline, for comparisons) |
-| `python scripts/build_dataset.py` | rebuilds the Dream City dataset in `data_for_city/processed/` |
-| `python scripts/validate_dataset.py` | checks the dataset against real-world benchmarks |
-| `python scripts/train_demand.py` | retrains the demand model into `models/` |
-| `python scripts/train_weather.py` | retrains the LSTM weather generator into `models/` and judges both generators against 2024 |
-| `python scripts/export_meter_log.py` | writes the grid brain's only data, `data_for_brain/`: meter log, area meters, day-ahead weather forecasts (~5 min) |
-| `python scripts/train_forecaster.py` | the grid brain's forecasting contest: trains 7 models, saves the winner to `models/`, writes `docs/forecast_report.md` (~7 min) |
-| `python scripts/size_grid.py` | sizes the two reactor modules, the battery and the flywheels from the data and prints the datasheet table (~1 min) |
-| `python scripts/run_brain_scenarios.py` | the grid brain's nine stress tests, second by second: scorecard (with OLD vs NEW equipment) in `docs/brain_report.md`, figures, decision logs (~10 min) |
+| `python dream_city/data_to_train_the_city/build_dataset.py` | rebuilds the Dream City dataset in `dream_city/data_to_train_the_city/clean_dataset/` |
+| `python dream_city/data_to_train_the_city/validate_dataset.py` | checks the dataset against real-world benchmarks |
+| `python dream_city/electricity_use/train_electricity_demand_mlp.py` | retrains the demand model into `dream_city/electricity_use/trained_model/` |
+| `python dream_city/weather/train_weather_lstm.py` | retrains the LSTM weather generator into `dream_city/weather/trained_model/` and judges both generators against 2024 |
+| `python dream_city/electricity_use/show_house_tiles.py` | draws two house tiles through a summer and a winter day |
+| `python bridge/export_meter_log.py` | writes the grid brain's only data, `smart_grid_ai/data_for_the_ai/`: meter log, area meters, day-ahead weather forecasts (~5 min) |
+| `python smart_grid_ai/nuclear_forecaster/train_nuclear_forecaster.py` | the grid brain's forecasting contest: trains 7 models, saves the winner to `smart_grid_ai/nuclear_forecaster/trained_model/`, writes `smart_grid_ai/nuclear_forecaster/report/forecast_report.md` (~7 min) |
+| `python bridge/size_equipment.py` | sizes the two reactor modules, the battery and the flywheels from the data and prints the datasheet table (~1 min) |
+| `python bridge/run_stress_tests.py` | the grid brain's nine stress tests, second by second: scorecard (with OLD vs NEW equipment) in `bridge/stress_test_results/stress_test_report.md`, figures, decision logs (~10 min) |
 | `python app.py --start "2024-08-20 00:00" --warmup 24 --view graphs` | runs a day first, then opens on the Graphs tab |
 | `python app.py ... --controls "cloud=80,dtemp=+8" --apply` | developer option: open the CONTROLS window with these sliders and press APPLY (screenshots, checks) |
-| `pytest` | runs every test (`SMART_GRID_FULL_DAY=1` makes the what-if isolation test use a whole day) |
+| `pytest` | runs every test in `dream_city/tests/`, `smart_grid_ai/tests/` and `bridge/tests/` (`SMART_GRID_FULL_DAY=1` makes the what-if isolation test use a whole day) |
 
 ## The three modes (Control Panel tab)
 
@@ -53,8 +57,8 @@ Time is controlled only from this tab.
 
 | Mode | When | Weather | Electricity |
 | --- | --- | --- | --- |
-| **REPLAY** (the app opens here) | 1 Jan 2022 00:00 Houston time (`config/city.yaml` `simulation.replay_start`); pressing REPLAY always goes back there. Pauses at the end of the data with "End of recorded data." | recorded (NASA POWER) | recorded (Dream City dataset) + the data center formula |
-| **LIVE** | now, from the laptop's clock (shown in the laptop's zone, with Houston's time beside it); keeps running at 60x | generated by the weather LSTM (`models/weather_lstm.pt`), one year at a time ("Writing LSTM weather for 2026…") | the demand model (houses + businesses) + the data center formula |
+| **REPLAY** (the app opens here) | 1 Jan 2022 00:00 Houston time (`dream_city/settings/city.yaml` `simulation.replay_start`); pressing REPLAY always goes back there. Pauses at the end of the data with "End of recorded data." | recorded (NASA POWER) | recorded (Dream City dataset) + the data center formula |
+| **LIVE** | now, from the laptop's clock (shown in the laptop's zone, with Houston's time beside it); keeps running at 60x | generated by the weather LSTM (`dream_city/weather/trained_model/weather_lstm.pt`), one year at a time ("Writing LSTM weather for 2026…") | the demand model (houses + businesses) + the data center formula |
 | **SCENARIO** | coming soon (shown greyed out) | | |
 
 **No weather sliders on the Control Panel** (Stage 7A): you can't change the weather of a running grid.
@@ -73,62 +77,94 @@ frequency; and the weather (temperature, clouds + sunlight, rain + snow, wind).
 **CONTROLS** (top right) opens a window on top of the page. Left: the city in the chosen weather (cloud layer and
 shadows, rain, snow with white ground and roofs, haze/fog). Right: TEMPERATURE, CLOUDS, WIND, RAIN and SNOW sliders;
 sunlight is a read-out that follows the clouds and the time of day. **APPLY** re-runs the last 24 hours on a
-**copy** of the world and the brain (`src/smart_grid/control_room/what_if.py`), in 30 s steps, in about 5 seconds,
+**copy** of the world and the brain (`bridge/control_room/what_if.py`), in 30 s steps, in about 5 seconds,
 then keeps the copy running with the real clock. The graphs show only the what-if under a "WHAT-IF ACTIVE" banner;
 **RESET TO REAL VALUES** (bright while a what-if runs) brings back the real graphs. The real city, the Control Panel
 and the brain log never change; a test checks the real meter log byte for byte.
 
 Years after the last one in `data_center.it_capacity_kw_by_year` keep the last year's server capacity, so LIVE runs in 2027 too.
 
-**The grid brain runs in both modes**, every simulated second with 0.1 s physics (`src/smart_grid/control_room/`):
+**The grid brain runs in both modes**, every simulated second with 0.1 s physics (`bridge/control_room/`):
 the city's meters go to the brain, its commands go to the simulated reactor modules, battery and flywheels, and the
-frequency and power flows come back to the screen. In REPLAY the brain reads `data_for_brain/`; in LIVE the world
+frequency and power flows come back to the screen. In REPLAY the brain reads `smart_grid_ai/data_for_the_ai/`; in LIVE the world
 builds the same tables (the last 8 days of meters and each day's forecast with the same errors) from the generated
 year. If a frame can't fit all the brain's seconds
 (a high speed), the clock slows itself and the screen says "brain-limited speed".
 `python app.py --start "2024-08-20 00:00" --warmup 24` runs a day before opening, so the Graphs tab has a history.
-The mode logic is engine side, in `src/smart_grid/virtual_city_engine/modes.py`, and is tested without a window.
+The mode logic is engine side, in `dream_city/run_modes.py`, and is tested without a window.
 
 ## Folder map
 
+The project has three parts. **Dream City** is the test world (a black box to the AI), **the AI** is Sandil's
+algorithm, and **the bridge** is everything that joins them. Dream City and the AI never import each other:
+they talk only through `bridge/city_ai_messages.py` (`smart_grid_ai/tests/test_black_box_rule.py` checks it).
+Every folder holding Python has an `__init__.py` whose docstring is a map of that folder.
+
 ```
-app.py                          entry point: python app.py (Pygame: draws only)
-config/
-  city.yaml                     the Houston site, the town layout, live-weather and weather-forecast settings
-  brain.yaml                    the grid brain's own rules (the brain never reads city.yaml)
-  grid.yaml                     the equipment's datasheets: reactor modules, battery, flywheels, breakers, frequency bands
-  solar.yaml                    rooftop panels, inverters and the roof mix, with sources
-  dataset.yaml                  what the Dream City dataset is built from
-scripts/                        build_dataset, validate_dataset, train_demand, train_weather,
-                                export_meter_log (city side), train_forecaster (brain side), size_grid,
-                                run_brain_scenarios (the wiring: city + equipment + brain)
-src/smart_grid/                 the engine side: never imports Pygame
-  core/                         site, clock, astronomy, sky, conditions, clouds, city, network,
-                                grid_interface (the brain <-> world messages)
-  solar/                        rooftop_solar.py: the PVWatts/SAM chain for every home
-  virtual_city_engine/          house_tiles, demand_model, data_center, engine, modes (REPLAY / LIVE),
-                                and the weather generators: weather_generator (analog days),
-                                weather_lstm, weather_statistics, weather_service (day-ahead forecasts)
-  grid_brain/                   Sandil's grid brain: sees only data_for_brain/ (test_boundary.py guards it)
-                                brain_data, nuclear_forecast (Algorithm 1), control_algorithm (Algorithm 2)
-  grid_assets/                  the equipment, simulated (world side): nuclear_plant, battery, flywheels,
-                                grid_frequency (swing equation), breakers, grid (all wired together),
-                                world (city + equipment + any controller, second by second)
-  control_room/                 the app's wiring: the city every second (city_signal), the brain's data in
-                                REPLAY and LIVE (brain_feed), city + equipment + brain kept in step with the
-                                app's clock, with 24 h of history and snapshots (live_grid), today's energy,
-                                forecast check and plan (grid_report), the what-if copy (what_if)
-ui/                             camera and every drawing file (Pygame)
-tests/                          mirrors src/, ui/ and scripts/
-data_for_city/                  the data card (README.md) and figures; raw/ and processed/ are git-ignored
-data_for_brain/                 the grid brain's data, exported from the city (git-ignored)
-models/                         trained models (git-ignored)
-docs/                           decisions.md, learning_log.md, walkthrough.md, forecast_report.md, brain_report.md,
-                                brain_logs/ (every decision of each stress test), figures/, screenshots/
+app.py                          the start button: python app.py (Pygame: draws only)
+dream_city/                     THE CITY: the virtual town and its power machines (the test world)
+  city_engine.py                the Virtual City Engine: the town's weather and electricity, hour by hour
+  run_modes.py                  the app's run modes: REPLAY, LIVE (and SCENARIO later)
+  folders.py                    every folder and file path Dream City uses, in one place
+  settings/                     city.yaml (site, layout, weather, data center), dataset.yaml, solar.yaml
+  data_to_train_the_city/       build_dataset.py, validate_dataset.py, the data card (README.md) and figures;
+                                raw_downloads/ and clean_dataset/ are git-ignored
+  time_and_sky/                 town_location, simulation_clock, sun_and_moon, sunlight, moving_clouds
+  town_map/                     city_layout (buildings, roads), power_lines
+  weather/                      live_weather, weather_generator (analog days), weather_lstm, weather_quality_checks,
+                                weather_forecast_service (day-ahead forecasts), train_weather_lstm.py,
+                                trained_model/ (git-ignored), figures/
+  electricity_use/              house_tiles, electricity_demand_mlp, data_center_power,
+                                train_electricity_demand_mlp.py, show_house_tiles.py, trained_model/ (git-ignored), figures/
+  solar_panels/                 rooftop_solar: the PVWatts/SAM chain for every home
+  power_equipment/              the equipment, simulated: nuclear_plant, battery, flywheels, grid_frequency (swing
+                                equation), breakers, grid_physics (all wired together), datasheet_reader,
+                                world_simulation (city + equipment + any controller, second by second)
+  city_drawing/                 Pygame: city_view, building_art, painter, camera, sky_panel, isometric_math,
+                                day_night_lighting, weather_effects, colours, reference_city.png
+  tests/                        Dream City's tests
+smart_grid_ai/                  THE AI: Sandil's grid brain (sees only what a real utility sees)
+  ai_data_loader.py             what it knows: its data, its rules, the calendar
+  folders.py                    every folder and file path the AI uses, in one place
+  settings/                     brain.yaml: every rule and tunable number of the AI
+  data_for_the_ai/              its only data: meter log, area meters, weather forecasts (git-ignored)
+  nuclear_forecaster/           Algorithm 1: nuclear_forecaster, train_nuclear_forecaster.py,
+                                trained_model/ (git-ignored), report/ (forecast_report.md and figures)
+  control_algorithm/            Algorithm 2: control_algorithm (plan the day, dispatch every second)
+  tests/                        the AI's tests, including test_black_box_rule.py (THE BIG RULE)
+bridge/                         THE BRIDGE: everything that connects the city and the AI
+  city_ai_messages.py           the messages: MeterReading, GridStatus, Command (plain data)
+  export_meter_log.py           writes the AI's only data from the city
+  run_stress_tests.py           the AI's nine stress tests (city + equipment + AI, second by second)
+  size_equipment.py             sizes the reactor modules, battery and flywheels from the data
+  folders.py                    every folder and file path the bridge uses, in one place
+  settings/                     grid.yaml: the equipment's datasheets (both sides read them)
+  control_room/                 the app's wiring: city_meters, ai_data_feed, live_grid, grid_report, what_if
+  screens/                      Pygame: control_panel, graphs, grid_panels, controls_window
+  stress_test_results/          stress_test_report.md, logs/ (every decision of each test), figures/
+  tests/                        the bridge's tests, including the app's start-up check
+docs/                           decisions.md, learning_log.md, walkthrough.md, file_moves_2026-11-28.md, screenshots/
 ```
 
+## If you want to change X, open Y
+
+The numbers live in each part's `settings/` folder; the code reads them from there.
+
+| If you want to change... | open |
+| --- | --- |
+| the town: its site, buildings, layout, weather rules, the data center's servers | `dream_city/settings/city.yaml` |
+| the rooftop panels, inverters and roof mix | `dream_city/settings/solar.yaml` |
+| how the Dream City dataset is built (years, sources, house count) | `dream_city/settings/dataset.yaml` |
+| the AI's rules: battery band, load-shedding order, forecaster settings, its data files | `smart_grid_ai/settings/brain.yaml` |
+| the equipment's datasheets: reactor modules, battery, flywheels, breakers, frequency bands, the app's live grid | `bridge/settings/grid.yaml` |
+| where a folder or file lives (if you move one) | that part's `folders.py` |
+| how the town is drawn | `dream_city/city_drawing/` |
+| the Graphs tab, the Control Panel or the CONTROLS window | `bridge/screens/` |
+| the AI's control algorithm | `smart_grid_ai/control_algorithm/control_algorithm.py` |
+| which old file went where in the 2026-11-28 reorganization | `docs/file_moves_2026-11-28.md` |
+
 Design decisions and the reasons behind them are in `docs/decisions.md`.
-The dataset is described in `data_for_city/README.md`. A guided tour of the
+The dataset is described in `dream_city/data_to_train_the_city/README.md`. A guided tour of the
 whole build is in `docs/walkthrough.md`.
 
 ## Technologies

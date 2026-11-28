@@ -11,19 +11,19 @@ Dream City is a made-up suburb of Houston, Texas, with 2,000 houses plus a hospi
 
 | | |
 | --- | --- |
-| File | `data_for_city/processed/dream_city_hourly_2022_2024.csv`, 4.1 MB, 19 columns. Not in git: rebuild it, see below |
+| File | `dream_city/data_to_train_the_city/clean_dataset/dream_city_hourly_2022_2024.csv`, 4.1 MB, 19 columns. Not in git: rebuild it, see below |
 | Place | Houston, TX (29.76° N, 95.37° W), ERCOT COAST weather zone |
 | Period (Houston time) | 2022-01-01 00:00 CST to 2024-12-31 23:00 CST: three whole calendar years |
 | Period (UTC) | 2022-01-01 06:00 to 2025-01-01 05:00 |
 | Split | train 2022-01-01 to 2023-12-31 (17,520 hours); test 2024-01-01 to 2024-12-31 (8,784 hours) |
 | Time rule | Each timestamp is the **start** of its hour. The values describe that whole hour |
 | Power rule | kW = average power over the hour, which is the same number as the kWh used in it |
-| Built by | `scripts/build_dataset.py`, with settings in `config/dataset.yaml` (and the site in `config/city.yaml`) |
+| Built by | `dream_city/data_to_train_the_city/build_dataset.py`, with settings in `dream_city/settings/dataset.yaml` (and the site in `dream_city/settings/city.yaml`) |
 
-Rebuild the CSV with one command from the project folder (the first run downloads about 125 MB into `data_for_city/raw/` and takes about 5 minutes; later runs take about 30 seconds):
+Rebuild the CSV with one command from the project folder (the first run downloads about 125 MB into `dream_city/data_to_train_the_city/raw_downloads/` and takes about 5 minutes; later runs take about 30 seconds):
 
 ```
-python scripts/build_dataset.py
+python dream_city/data_to_train_the_city/build_dataset.py
 ```
 
 ## Columns
@@ -61,7 +61,7 @@ Loading it in pandas: the local offsets change with daylight saving, so parse `l
 ```python
 import pandas as pd
 
-df = pd.read_csv("data_for_city/processed/dream_city_hourly_2022_2024.csv", parse_dates=["timestamp_utc"])
+df = pd.read_csv("dream_city/data_to_train_the_city/clean_dataset/dream_city_hourly_2022_2024.csv", parse_dates=["timestamp_utc"])
 df["local_time"] = pd.to_datetime(df["local_time"], utc=True).dt.tz_convert("America/Chicago")
 
 train = df[df["date"] <= "2023-12-31"]     # 17,520 rows
@@ -191,10 +191,10 @@ One constant per facility makes its **2022–2023** average equal to floor area 
 | Mall (strip center) | 120,000 ft² | Strip shopping center | 20.6 | 2,472 | 282.2 / 280.6 | 544 | BUSMEDLF |
 | **All five** | | | | **6,324** | **721.9 / 719.8** | 1,220 (together) | |
 
-Change any size in `config/dataset.yaml` and rebuild.
+Change any size in `dream_city/settings/dataset.yaml` and rebuild.
 
 ### 5. Data center: a formula, not a measurement
-`data_center_kw` is **calculated** from the hour's `temp_c` and the server (IT) capacity of that Houston calendar year, by `src/smart_grid/virtual_city_engine/data_center.py`. Every number is in `config/city.yaml` (`data_center:`).
+`data_center_kw` is **calculated** from the hour's `temp_c` and the server (IT) capacity of that Houston calendar year, by `dream_city/electricity_use/data_center_power.py`. Every number is in `dream_city/settings/city.yaml` (`data_center:`).
 
 - **Servers (IT):** full capacity all year, 24/7: 10 MW in 2022, 15 MW in 2023, 20 MW in 2024.
 - **Cooling** = IT ÷ COP. COP is how many kW of heat the chillers move per kW of electricity.
@@ -258,7 +258,7 @@ What the figures show:
 
 ## Validation against real-world benchmarks
 
-`python scripts/validate_dataset.py` reruns every check here. The benchmarks are cached in `data_for_city/raw/benchmarks/`.
+`python dream_city/data_to_train_the_city/validate_dataset.py` reruns every check here. The benchmarks are cached in `dream_city/data_to_train_the_city/raw_downloads/benchmarks/`.
 
 **Result: 6 of 6 graded checks pass.** Check 3b is reported without a pass mark, for the reason given in its row.
 
@@ -373,11 +373,11 @@ Before publishing this dataset (e.g. on Kaggle), read each source's terms of use
 ## Files
 
 ```
-config/dataset.yaml             period, split, houses and facility sizes (the site is in config/city.yaml)
-scripts/build_dataset.py        the whole build: python scripts/build_dataset.py [--refresh]
-scripts/validate_dataset.py     the six benchmark checks: python scripts/validate_dataset.py
-tests/scripts/test_build_dataset.py  offline tests: daylight saving, units, NASA parsing, gaps, scaling
-data_for_city/raw/              downloads, cached ERCOT extracts and benchmarks (git-ignored)
-data_for_city/processed/        the CSV (git-ignored)
-data_for_city/figures/          the two week plots and the two validation plots
+dream_city/settings/dataset.yaml             period, split, houses and facility sizes (the site is in dream_city/settings/city.yaml)
+dream_city/data_to_train_the_city/build_dataset.py        the whole build: python dream_city/data_to_train_the_city/build_dataset.py [--refresh]
+dream_city/data_to_train_the_city/validate_dataset.py     the six benchmark checks: python dream_city/data_to_train_the_city/validate_dataset.py
+dream_city/tests/test_build_dataset.py  offline tests: daylight saving, units, NASA parsing, gaps, scaling
+dream_city/data_to_train_the_city/raw_downloads/              downloads, cached ERCOT extracts and benchmarks (git-ignored)
+dream_city/data_to_train_the_city/clean_dataset/        the CSV (git-ignored)
+dream_city/data_to_train_the_city/figures/          the two week plots and the two validation plots
 ```

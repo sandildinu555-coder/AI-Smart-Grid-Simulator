@@ -9,7 +9,7 @@ which is what the reactor and the storage must supply. It may use only what a re
 - that day's weather **forecast** (never the weather that really happens);
 - the calendar.
 
-The code is `src/smart_grid/grid_brain/nuclear_forecast.py`; this report is written by `python scripts/train_forecaster.py`.
+The code is `smart_grid_ai/nuclear_forecaster/nuclear_forecaster.py`; this report is written by `python smart_grid_ai/nuclear_forecaster/train_nuclear_forecaster.py`.
 
 ## The protocol
 
@@ -77,15 +77,15 @@ Under-forecast MAE + over-forecast MAE = MAE.
 
 ## Figures
 
-![Summer week](figures/forecast/summer_week.png)
+![Summer week](figures/summer_week.png)
 
 *The 2024 summer week with the highest nuclear need (from Monday 2024-08-19).*
 
-![Winter week](figures/forecast/winter_week.png)
+![Winter week](figures/winter_week.png)
 
 *The 2024 winter week with the coldest hour after mid-January (from Monday 2024-01-15).*
 
-![January trap](figures/forecast/january_trap.png)
+![January trap](figures/january_trap.png)
 
 *The first two weeks of 2024: the level model stays at 2023's level, the change model catches up once last week is 2024.*
 

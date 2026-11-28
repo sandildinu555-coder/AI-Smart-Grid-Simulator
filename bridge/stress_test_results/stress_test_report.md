@@ -1,10 +1,10 @@
 # The grid brain under stress: nine scenarios, second by second
 
-`python scripts/run_brain_scenarios.py` runs the grid brain (`grid_brain/control_algorithm.py`) in control of Dream City.
+`python bridge/run_stress_tests.py` runs the grid brain (`smart_grid_ai/control_algorithm/control_algorithm.py`) in control of Dream City.
 
 **The setup:**
 - **The city:** the recorded 2024 hours from the REPLAY engine, drawn second by second, plus ±1 % of smooth, seeded noise on every meter.
-- **The equipment** (`grid_assets/`, sized by `scripts/size_grid.py`):
+- **The equipment** (`dream_city/power_equipment/`, sized by `bridge/size_equipment.py`):
   - a nuclear plant of 2 modules × 28.2 MW (each: floor 14.1 MW). The daily planner runs one module when the day's forecast peak fits in one, otherwise both;
   - a 10 MW / 20 MWh battery (the brain's rules: rest 50–60 %, normal floor 30 %, 10 % only in an emergency, avoid more than 80 %);
   - 26 MW of flywheels in 3 banks (4 + 11 + 11 MW), all spinning at 70 % (11,200 rpm).
@@ -62,13 +62,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *the 2024 peak day: 35.3 MW of demand at 17:00, 39.7 C*
 
-![Normal summer day](figures/brain/a.png)
+![Normal summer day](figures/a.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.96** and **60.04 Hz**; the plant ran between 28.2 and 36.6 MW.
 - Energy not delivered: **0 kWh**; carried by backup generators: 0 kWh; data center computing deferred: 0 kWh.
 - Rooftop solar curtailed: 12,438 kWh. Steam dumped: 0.0 MWh.
-- 7 decisions logged (full log: `docs/brain_logs/a.txt`). The first ones after the daily plan:
+- 7 decisions logged (full log: `bridge/stress_test_results/logs/a.txt`). The first ones after the daily plan:
 
 ```
 10:16:26 curtailing rooftop solar: 2.6 MW (battery charging, reactor at its 28.2 MW floor)
@@ -81,13 +81,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *the January 2024 freeze: -7.1 C at 06:00; 6 sunny hours below the reactor's floor*
 
-![Normal winter day](figures/brain/b.png)
+![Normal winter day](figures/b.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.96** and **60.10 Hz**; the plant ran between 25.5 and 30.6 MW.
 - Energy not delivered: **0 kWh**; carried by backup generators: 0 kWh; data center computing deferred: 0 kWh.
 - Rooftop solar curtailed: 56,847 kWh. Steam dumped: 16.7 MWh.
-- 24 decisions logged (full log: `docs/brain_logs/b.txt`). The first ones after the daily plan:
+- 24 decisions logged (full log: `bridge/stress_test_results/logs/b.txt`). The first ones after the daily plan:
 
 ```
 03:31:03 steam bypass below the reactor's floor: 1.9 MW (no rooftop solar left to curtail)
@@ -108,13 +108,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *+5 MW sudden jump at the evening peak; the crew fixes it 30 min later*
 
-![Fault in house tile 7](figures/brain/c.png)
+![Fault in house tile 7](figures/c.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.77** and **60.20 Hz**; the plant ran between 30.4 and 36.7 MW.
 - Energy not delivered: **243 kWh**; carried by backup generators: 0 kWh; data center computing deferred: 0 kWh.
 - Rooftop solar curtailed: 0 kWh. Steam dumped: 0.0 MWh.
-- 4 decisions logged (full log: `docs/brain_logs/c.txt`). The first ones after the daily plan:
+- 4 decisions logged (full log: `bridge/stress_test_results/logs/c.txt`). The first ones after the daily plan:
 
 ```
 18:00:01 isolated house tile 7: +5.0 MW jump, 17.7x normal
@@ -125,13 +125,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *the hottest hour of 2024 (40.4 C), like the July 2024 Virginia load loss; it comes back at 16:00 over 10 min*
 
-![Data center drops to 10 %](figures/brain/d.png)
+![Data center drops to 10 %](figures/d.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.79** and **60.41 Hz**; the plant ran between 12.3 and 31.6 MW.
 - Energy not delivered: **0 kWh**; carried by backup generators: 0 kWh; data center computing deferred: 0 kWh.
 - Rooftop solar curtailed: 7,126 kWh. Steam dumped: 11.2 MWh.
-- 6 decisions logged (full log: `docs/brain_logs/d.txt`). The first ones after the daily plan:
+- 6 decisions logged (full log: `bridge/stress_test_results/logs/d.txt`). The first ones after the daily plan:
 
 ```
 15:00:01 curtailing rooftop solar: 7.0 MW (battery charging, reactor at its 28.2 MW floor)
@@ -144,13 +144,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *the sunniest noon of 2024 (9.3 MW of rooftop solar): -80 % in 60 s, back after 15 min*
 
-![A cloud passes](figures/brain/e.png)
+![A cloud passes](figures/e.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.89** and **60.27 Hz**; the plant ran between 24.3 and 28.2 MW.
 - Energy not delivered: **0 kWh**; carried by backup generators: 0 kWh; data center computing deferred: 0 kWh.
 - Rooftop solar curtailed: 20,856 kWh. Steam dumped: 4.5 MWh.
-- 4 decisions logged (full log: `docs/brain_logs/e.txt`). The first ones after the daily plan:
+- 4 decisions logged (full log: `bridge/stress_test_results/logs/e.txt`). The first ones after the daily plan:
 
 ```
 11:30:01 curtailing rooftop solar: 3.4 MW (battery charging, reactor at its 28.2 MW floor)
@@ -161,13 +161,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *+3 MW at the evening peak; the crew fixes it 30 min later*
 
-![Fault inside the hospital](figures/brain/f.png)
+![Fault inside the hospital](figures/f.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.83** and **60.13 Hz**; the plant ran between 30.3 and 36.6 MW.
 - Energy not delivered: **1 kWh**; carried by backup generators: 209 kWh; data center computing deferred: 0 kWh.
 - Rooftop solar curtailed: 0 kWh. Steam dumped: 0.0 MWh.
-- 4 decisions logged (full log: `docs/brain_logs/f.txt`). The first ones after the daily plan:
+- 4 decisions logged (full log: `bridge/stress_test_results/logs/f.txt`). The first ones after the daily plan:
 
 ```
 18:00:01 isolated hospital: +3.0 MW jump, 8.5x normal (it runs on its backup generators in 10 s)
@@ -178,13 +178,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *+2 MW on a school morning; the crew fixes it 30 min later*
 
-![Fault inside the school](figures/brain/g.png)
+![Fault inside the school](figures/g.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.88** and **60.11 Hz**; the plant ran between 27.1 and 28.2 MW.
 - Energy not delivered: **76 kWh**; carried by backup generators: 0 kWh; data center computing deferred: 0 kWh.
 - Rooftop solar curtailed: 1,460 kWh. Steam dumped: 0.0 MWh.
-- 5 decisions logged (full log: `docs/brain_logs/g.txt`). The first ones after the daily plan:
+- 5 decisions logged (full log: `bridge/stress_test_results/logs/g.txt`). The first ones after the daily plan:
 
 ```
 10:00:01 isolated school: +2.0 MW jump, 15.4x normal
@@ -196,13 +196,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *BOTH reactor modules trip at the evening peak and stay off*
 
-![Nuclear plant trip](figures/brain/h.png)
+![Nuclear plant trip](figures/h.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.71** and **60.08 Hz**; the plant ran between 0.0 and 35.4 MW.
 - Energy not delivered: **8,697 kWh**; carried by backup generators: 50,115 kWh; data center computing deferred: 0 kWh.
 - Rooftop solar curtailed: 0 kWh. Steam dumped: 0.0 MWh.
-- 89 decisions logged (full log: `docs/brain_logs/h.txt`). The first ones after the daily plan:
+- 89 decisions logged (full log: `bridge/stress_test_results/logs/h.txt`). The first ones after the daily plan:
 
 ```
 18:00:01 REACTOR TRIPPED: the armed scheme sent the data center to its own generators; storage holds the grid
@@ -223,13 +223,13 @@ OLD is stage 5's equipment: one 40.6 MW reactor (floor 20.3 MW), a 3 MW / 3 MWh 
 
 *ONE of the two running modules trips at the evening peak and stays off; the other carries on*
 
-![One reactor module trips](figures/brain/h2.png)
+![One reactor module trips](figures/h2.png)
 
 - 2 reactor modules planned for the day.
 - Frequency stayed between **59.62** and **60.05 Hz**; the plant ran between 18.2 and 35.3 MW.
 - Energy not delivered: **0 kWh**; carried by backup generators: 0 kWh; data center computing deferred: 14,804 kWh.
 - Rooftop solar curtailed: 0 kWh. Steam dumped: 0.0 MWh.
-- 4 decisions logged (full log: `docs/brain_logs/h2.txt`). The first ones after the daily plan:
+- 4 decisions logged (full log: `bridge/stress_test_results/logs/h2.txt`). The first ones after the daily plan:
 
 ```
 18:00:01 REACTOR MODULE 1 TRIPPED: the data center stays on the grid; the other module (28.2 MW now) and storage hold the grid

@@ -36,22 +36,26 @@ pytest
 
 ```
 NASA POWER (weather) ─┐
-ERCOT COAST profiles ─┴─► scripts/build_dataset.py ─► data_for_city/processed/*.csv   (step 0)
-                                                         │
-                         ┌───────────────────────────────┘
+ERCOT COAST profiles ─┴─► dream_city/data_to_train_the_city/build_dataset.py
+                                   │
+                                   ▼
+                          dream_city/data_to_train_the_city/clean_dataset/*.csv         (step 0)
+                                   │
+                         ┌─────────┘
                          ▼
- core/ (site, clock, sky, conditions)      the physics both sides need               (step 1)
- virtual_city_engine/house_tiles.py        20 tiles share the town's demand          (step 2)
- solar/rooftop_solar.py                    every roof's PV output                    (step 2)
- virtual_city_engine/demand_model.py       weather + time ─► kW                      (step 3)
- virtual_city_engine/engine.py             the whole town, hour by hour              (step 4)
- virtual_city_engine/weather_generator.py  new years of weather (+ weather_lstm.py)  (step 5)
+ dream_city/time_and_sky/, dream_city/weather/live_weather.py
+   (town_location, simulation_clock, sunlight, live_weather)    the physics both sides need          (step 1)
+ dream_city/electricity_use/house_tiles.py                      20 tiles share the town's demand     (step 2)
+ dream_city/solar_panels/rooftop_solar.py                       every roof's PV output               (step 2)
+ dream_city/electricity_use/electricity_demand_mlp.py           weather + time ─► kW                 (step 3)
+ dream_city/city_engine.py                                      the whole town, hour by hour         (step 4)
+ dream_city/weather/weather_generator.py (+ weather_lstm.py)    new years of weather                 (step 5)
                          │
                          ▼   CityState (numbers only)
- app.py + ui/                              Pygame draws it; never computes it
+ app.py + dream_city/city_drawing/ + bridge/screens/            Pygame draws it; never computes it
 ```
 
-The rule behind the shape: **the engine never imports Pygame**. Everything under `src/smart_grid/` can be tested, scripted and later put behind a web API. `ui/` and `app.py` only draw.
+The rule behind the shape: **the engine never imports Pygame**. Everything outside `dream_city/city_drawing/` and `bridge/screens/` can be tested, scripted and later put behind a web API. Those two folders and `app.py` only draw.
 
 ---
 
@@ -60,7 +64,7 @@ The rule behind the shape: **the engine never imports Pygame**. Everything under
 **What was built.** A Kaggle-style hourly table for a 2,000-house Houston suburb, 2022–2024:
 
 - **Source:** real Houston weather (NASA POWER) and real Texas load shapes (ERCOT COAST backcasted profiles), scaled to the town.
-- **Output:** 26,304 rows in `data_for_city/processed/dream_city_hourly_2022_2024.csv`, plus a facilities file.
+- **Output:** 26,304 rows in `dream_city/data_to_train_the_city/clean_dataset/dream_city_hourly_2022_2024.csv`, plus a facilities file.
 - **Checks:** 20 run during the build. Six more in `validate_dataset.py` compare the result with outside sources.
 
 **The key math, in plain words.**
@@ -77,8 +81,8 @@ The rule behind the shape: **the engine never imports Pygame**. Everything under
   - With 2024 included, the weather factor was 1.0166. Houston's hottest year pushed it up, so the test year would have shaped the training data.
 
 **Read, in order:**
-1. `config/dataset.yaml`: sources, the split, the house count and target.
-2. `scripts/build_dataset.py`, in this order:
+1. `dream_city/settings/dataset.yaml`: sources, the split, the house count and target.
+2. `dream_city/data_to_train_the_city/build_dataset.py`, in this order:
    - `load_config`;
    - `ercot_rows_to_utc` and `to_hourly_kw` (time);
    - `residential_weights` and `scale_houses`;
@@ -87,8 +91,8 @@ The rule behind the shape: **the engine never imports Pygame**. Everything under
    - `season_for`;
    - `run_checks`;
    - `main`.
-3. `data_for_city/README.md`: the data card (columns, sources, split, validation).
-4. `scripts/validate_dataset.py`: the six outside checks.
+3. `dream_city/data_to_train_the_city/README.md`: the data card (columns, sources, split, validation).
+4. `dream_city/data_to_train_the_city/validate_dataset.py`: the six outside checks.
 
 **Results.**
 - All 20 build checks and all 6 validation checks pass.
@@ -111,10 +115,10 @@ The full table is in the data card.
 
 **What was built.**
 
-- **The site.** The town became Dream City, Houston (29.76° N, 95.37° W, America/Chicago); `config/city.yaml` holds the site.
-- **The sky** (`core/sky.py`): the sun, the clear sky, clouds, and a beam/diffuse split.
-- **Live weather** (`core/conditions.py`): the Control Panel sliders on top of a base weather that AUTO follows.
-- **`ReplayWeather`** (`engine.py`): the real Houston hours at any moment, smoothly.
+- **The site.** The town became Dream City, Houston (29.76° N, 95.37° W, America/Chicago); `dream_city/settings/city.yaml` holds the site.
+- **The sky** (`dream_city/time_and_sky/sunlight.py`): the sun, the clear sky, clouds, and a beam/diffuse split.
+- **Live weather** (`dream_city/weather/live_weather.py`): the Control Panel sliders on top of a base weather that AUTO follows.
+- **`ReplayWeather`** (`city_engine.py`): the real Houston hours at any moment, smoothly.
 
 **The key math, in plain words.**
 
@@ -134,12 +138,12 @@ The full table is in the data card.
 - **Smooth replay.** Each hourly value describes the whole hour, so it is placed at the hour's *middle* (t + 30 min), with straight lines in between.
 
 **Read, in order:**
-1. `config/city.yaml`: `site`, `simulation`, `weather`.
-2. `src/smart_grid/core/site.py`, then `core/clock.py` (`SimulationClock`: Houston time, stays inside the data).
-3. `core/astronomy.py`: sun position, sunrise and sunset.
-4. `core/sky.py`: `SkyModel.now`, `cloudy_sky`, `split_ghi`.
-5. `core/conditions.py`: `BaseWeather`, then `LiveWeather.step` (AUTO vs slider).
-6. `virtual_city_engine/engine.py`: `clear_sky_hourly`, `clear_sky_index`, `ReplayWeather`.
+1. `dream_city/settings/city.yaml`: `site`, `simulation`, `weather`.
+2. `dream_city/time_and_sky/town_location.py`, then `dream_city/time_and_sky/simulation_clock.py` (`SimulationClock`: Houston time, stays inside the data).
+3. `dream_city/time_and_sky/sun_and_moon.py`: sun position, sunrise and sunset.
+4. `dream_city/time_and_sky/sunlight.py`: `SkyModel.now`, `cloudy_sky`, `split_ghi`.
+5. `dream_city/weather/live_weather.py`: `BaseWeather`, then `LiveWeather.step` (AUTO vs slider).
+6. `dream_city/city_engine.py`: `clear_sky_hourly`, `clear_sky_index`, `ReplayWeather`.
 
 **Results.**
 - The astronomy tests were re-validated against USNO for Houston: sunrise and sunset within 1.5 minutes, solar noon within 1 minute.
@@ -156,7 +160,7 @@ The full table is in the data card.
 
 **What was built.**
 
-- **Tiles.** The 2,000 homes are drawn as 20 tiles. Each tile gets two seeded numbers from `config/city.yaml`:
+- **Tiles.** The 2,000 homes are drawn as 20 tiles. Each tile gets two seeded numbers from `dream_city/settings/city.yaml`:
   - a **size factor** (uniform 0.8–1.2): bigger or smaller homes;
   - a **panel size** (uniform 5–7 kW DC per home; mean 6 kW, the spec).
 - **Rooftop PV.** The PVWatts/SAM chain computes every tile's output from a measured hour (`weather_for_hour`). `tile_hour` gives each tile's demand, solar and net load.
@@ -169,30 +173,30 @@ The full table is in the data card.
   - town kW = per-house kW × the homes in the layout.
 
   So "make it 1,000 houses" halves the town, not the dataset.
-- **PV chain.** Sunlight on the tilted panel (Perez transposition), then minus reflection losses at a slant (IAM). The cell then heats up (NOCT model), and every °C above 25 costs 0.24–0.30 % of power (`gamma_pmax` in `config/solar.yaml`). Finally the DC power goes through the inverter to AC.
+- **PV chain.** Sunlight on the tilted panel (Perez transposition), then minus reflection losses at a slant (IAM). The cell then heats up (NOCT model), and every °C above 25 costs 0.24–0.30 % of power (`gamma_pmax` in `dream_city/settings/solar.yaml`). Finally the DC power goes through the inverter to AC.
 - **Dawn hours.** The sun's position is averaged over the *sunlit part* of the hour, because at dawn the mid-hour sun can still be below the horizon while the hour's average sunlight is positive.
 - **Net load = demand − solar.** Negative means the tile pushes power back into the grid.
 
 **Read, in order:**
-1. `config/city.yaml` (`house_tiles`) and `config/solar.yaml`.
-2. `virtual_city_engine/house_tiles.py`, in this order:
+1. `dream_city/settings/city.yaml` (`house_tiles`) and `dream_city/settings/solar.yaml`.
+2. `dream_city/electricity_use/house_tiles.py`, in this order:
    - `draw_size_factors`;
    - `normalize_size_factors`;
    - `town_houses_kw`;
    - `tile_demand_kw`;
    - `HouseTiles`;
    - `load_house_tiles`.
-3. `solar/rooftop_solar.py`: `weather_for_hour`, then `RooftopSolarFleet.update` (skim `roof_power` for the PV chain).
-4. `engine.py`: `tile_hour`.
-5. `scripts/show_tiles.py`: the figure below.
+3. `dream_city/solar_panels/rooftop_solar.py`: `weather_for_hour`, then `RooftopSolarFleet.update` (skim `roof_power` for the PV chain).
+4. `dream_city/city_engine.py`: `tile_hour`.
+5. `dream_city/electricity_use/show_house_tiles.py`: the figure below.
 
 **Results.** On 8 June and 16 January 2024 the 20 tiles rebuild the town's demand and solar to within 10⁻¹² kW every hour.
 
-![Biggest and smallest tile, a summer and a winter day](figures/step2_tiles_summer_winter.png)
+![Biggest and smallest tile, a summer and a winter day](../dream_city/electricity_use/figures/step2_tiles_summer_winter.png)
 
 **Questions.**
 1. Why must the shares w_i sum to 1, and what breaks in the app if they don't?
-2. "Make it 1,000 houses" (one line in `config/city.yaml`): which numbers change, and which stay the same?
+2. "Make it 1,000 houses" (one line in `dream_city/settings/city.yaml`): which numbers change, and which stay the same?
 3. Why do the panel sizes come from a seeded draw rather than `random()` with no seed?
 
 **Drill:** `normalize_size_factors`.
@@ -203,8 +207,8 @@ The full table is in the data card.
 
 **What was built.**
 
-- **The model.** `demand_model.py` predicts **one house's kW and the five facilities' kW** from the clock and the weather only, never from past demand. The engine must answer "what if it were 40 °C?" for weather that never happened, so it can't know that weather's past demand.
-- **The training script.** `scripts/train_demand.py` compares a ladder of models with an honest protocol and saves the winner to `models/demand_model.joblib`.
+- **The model.** `electricity_demand_mlp.py` predicts **one house's kW and the five facilities' kW** from the clock and the weather only, never from past demand. The engine must answer "what if it were 40 °C?" for weather that never happened, so it can't know that weather's past demand.
+- **The training script.** `dream_city/electricity_use/train_electricity_demand_mlp.py` compares a ladder of models with an honest protocol and saves the winner to `dream_city/electricity_use/trained_model/demand_model.joblib`.
 
 **The key math, in plain words.**
 
@@ -227,7 +231,7 @@ The full table is in the data card.
 - **The slider test.** Sweep temperature from −10 to 45 °C with everything else fixed. Demand must never be negative, must only rise away from the comfort band, and must have no jumps.
 
 **Read, in order:**
-1. `virtual_city_engine/demand_model.py`, in this order:
+1. `dream_city/electricity_use/electricity_demand_mlp.py`, in this order:
    - `degrees`;
    - `make_features`;
    - `mae`, `rmse`, `mape`;
@@ -236,7 +240,7 @@ The full table is in the data card.
    - `MLPDemand`;
    - `StructuredMLPDemand`;
    - `save` / `load`.
-2. `scripts/train_demand.py`: the docstring (the protocol), then `years`, `score`, `seasonal_naive`, `slider_test`, `main`.
+2. `dream_city/electricity_use/train_electricity_demand_mlp.py`: the docstring (the protocol), then `years`, `score`, `seasonal_naive`, `slider_test`, `main`.
 
 **Results** (2024, never used for any choice; one house / five facilities):
 
@@ -248,8 +252,8 @@ The full table is in the data card.
 | MLP | 0.110 / 18.5 | 7.4 / 2.5 | fail: dips at 14.5 °C |
 | **structured MLP (winner)** | 0.129 / 22.7 | 8.5 / 3.1 | pass |
 
-![Slider test](figures/step3_slider_test.png)
-![Two 2024 test weeks](figures/step3_test_weeks.png)
+![Slider test](../dream_city/electricity_use/figures/step3_slider_test.png)
+![Two 2024 test weeks](../dream_city/electricity_use/figures/step3_test_weeks.png)
 
 **Questions.**
 1. The seasonal-naive forecast beats the profile baseline. Why can't the engine use it?
@@ -279,7 +283,7 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
 - **Each hour is computed once and cached.** The app asks every frame (60 times a second). The cache key includes the mode and the overrides.
 
 **Read, in order:**
-1. `virtual_city_engine/engine.py`, in this order:
+1. `dream_city/city_engine.py`, in this order:
    - `CityState`;
    - `VirtualCityEngine.__init__`;
    - `set_override`;
@@ -287,11 +291,11 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
    - `_compute`;
    - `state_at`.
 2. `app.py`: `main` → `sync_overrides`, then the frame loop (search for `state_at`).
-3. `ui/control_panel.py`: `handle_event`, `_draw_readout`.
+3. `bridge/screens/control_panel.py`: `handle_event`, `_draw_readout`.
 
 **Results.** The app runs end to end. Replay costs about 14 ms per new hour, and start-up about 3 s.
 
-![The app on the engine](figures/step4_app_city.png)
+![The app on the engine](screenshots/step4_app_city.png)
 
 **Questions.**
 1. Why a *ratio* (recorded × model ÷ model) instead of simply the model's prediction when a slider moves?
@@ -307,7 +311,7 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
 1. **Analog days** (the baseline, `weather_generator.py`): a new year stitched from real training days.
 2. **An LSTM** (`weather_lstm.py`): predicts a probability distribution for the next hour, samples it, and feeds the sample back in.
 
-`weather_statistics.py` judges them, and `scripts/train_weather.py` trains and judges them. In the app, LIVE mode runs on the LSTM's weather (`--generator analog` for the baseline). *(Update, 25 Nov 2026: the REAL / ANALOG / LSTM buttons were replaced by the REPLAY / LIVE / SCENARIO modes; see docs/decisions.md.)*
+`weather_quality_checks.py` judges them, and `dream_city/weather/train_weather_lstm.py` trains and judges them. In the app, LIVE mode runs on the LSTM's weather (`--generator analog` for the baseline). *(Update, 25 Nov 2026: the REAL / ANALOG / LSTM buttons were replaced by the REPLAY / LIVE / SCENARIO modes; see docs/decisions.md.)*
 
 **The key math, in plain words.**
 
@@ -366,7 +370,7 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
 - Since 25 Nov 2026 the Control Panel's LIVE mode uses generate mode on the LSTM (`python app.py --mode live`; `--generator analog` for the baseline). REPLAY is the recorded hours. The engine no longer keeps generate mode inside 2022-2024, so LIVE can run on today's date.
 
 **Read, in order:**
-1. `virtual_city_engine/weather_generator.py`, in this order:
+1. `dream_city/weather/weather_generator.py`, in this order:
    - `weather_table`;
    - `check_training_only` and `training_rows` (the 2024 guard);
    - `enforce_physics`;
@@ -374,7 +378,7 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
    - `AnalogDaysGenerator` (`__init__`, `candidates`, `_pick`, `generate`);
    - `GeneratedWeather`;
    - `load_weather_generator`.
-2. `virtual_city_engine/weather_lstm.py`, in this order:
+2. `dream_city/weather/weather_lstm.py`, in this order:
    - the module docstring;
    - `_transformed`;
    - `harmonics` and `fit_scalers` (the normal);
@@ -386,15 +390,15 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
    - `one_step_shifts` (the drift calibration);
    - `lstm_step` / `head_forward` / `sample_mixture`;
    - `LSTMWeatherGenerator.generate_many`.
-3. `virtual_city_engine/weather_statistics.py`: the docstring (why statistics), `climate_statistics`, `annual_comparison`.
-4. `scripts/train_weather.py`: the protocol in the docstring, `judge`, `main`.
-5. `engine.py`: `use_generator`, `_base_history`, `_compute` (the generate branch). Then `virtual_city_engine/modes.py`: `ModeController.start_live` and `_prepare_year` (they replaced `app.py`'s `switch_weather` and `prepare_year`). Then `ui/control_panel.py`: the mode buttons.
+3. `dream_city/weather/weather_quality_checks.py`: the docstring (why statistics), `climate_statistics`, `annual_comparison`.
+4. `dream_city/weather/train_weather_lstm.py`: the protocol in the docstring, `judge`, `main`.
+5. `dream_city/city_engine.py`: `use_generator`, `_base_history`, `_compute` (the generate branch). Then `dream_city/run_modes.py`: `ModeController.start_live` and `_prepare_year` (they replaced `app.py`'s `switch_weather` and `prepare_year`). Then `bridge/screens/control_panel.py`: the mode buttons.
 
-**Results.** The full run takes 12.6 minutes: `python scripts/train_weather.py`. All numbers are in `docs/figures/step5_weather_scores.json`.
+**Results.** The full run takes 12.6 minutes: `python dream_city/weather/train_weather_lstm.py`. All numbers are in `dream_city/weather/figures/step5_weather_scores.json`.
 
 *Selection.* The best epoch was 158 (2023 NLL −3.39 per hour). Validation stopped improving well before training did, which is the usual picture.
 
-![Training curve](figures/step5_training.png)
+![Training curve](../dream_city/weather/figures/step5_training.png)
 
 *The validation judge.* These generators were built from 2022 only and scored against real 2023: the evidence used for choices.
 
@@ -438,11 +442,11 @@ What the results say:
 3. **The LSTM is too dry.** It has 31 % rainy hours against 34–40 % in the real years, 667 mm of rain, low humidity and therefore too much sun. Its strength is no seams: it moves hour to hour like real weather (0.5 °C step), and it invents days that never happened.
 4. **2024 was unlike both training years.** It was wetter (1,379 mm: Hurricane Beryl and a wet spring), more humid, and had no day at 40 °C. A generator reproduces the climate of the years it learned from. Some "misses" (rain, the hottest hour, heat waves) are 2024 being out of character, not only the generators' fault: real 2022 and 2023 sit far from 2024 on the same rows.
 
-![Monthly climate](figures/step5_monthly.png)
-![The average day](figures/step5_daily_cycle.png)
-![Whole-year statistics](figures/step5_annual.png)
-![A week of weather](figures/step5_sample_weeks.png)
-![The app on LSTM weather](figures/step5_app_lstm.png)
+![Monthly climate](../dream_city/weather/figures/step5_monthly.png)
+![The average day](../dream_city/weather/figures/step5_daily_cycle.png)
+![Whole-year statistics](../dream_city/weather/figures/step5_annual.png)
+![A week of weather](../dream_city/weather/figures/step5_sample_weeks.png)
+![The app on LSTM weather](../dream_city/weather/figures/step5_app_lstm.png)
 
 **Questions.**
 1. Why can't a weather generator be scored by its hourly RMSE against 2024, and what would a generator that "wins" that score look like?
@@ -455,24 +459,24 @@ What the results say:
 
 Each drill is a function to rewrite without looking. Delete the body, write your own, and run its tests. Then explain your version aloud as if in an interview.
 
-1. **`season_for(month)`** in `scripts/build_dataset.py`.
+1. **`season_for(month)`** in `dream_city/data_to_train_the_city/build_dataset.py`.
    - Spec: 12, 1, 2 → `"winter"`; 3–5 → `"spring"`; 6–8 → `"summer"`; 9–11 → `"fall"`; anything else → `ValueError`.
    - One line of arithmetic does it (hint: `month % 12 // 3`).
-   - Test: `pytest tests/scripts/test_season_for.py`.
-2. **`normalize_size_factors(raw, homes)`** in `virtual_city_engine/house_tiles.py`.
+   - Test: `pytest dream_city/tests/test_season_for.py`.
+2. **`normalize_size_factors(raw, homes)`** in `dream_city/electricity_use/house_tiles.py`.
    - Spec: w_i = homes_i × raw_i ÷ Σ.
    - Raise `ValueError` if the shapes differ or any value is ≤ 0. The result sums to 1.
-   - Test: `pytest tests/virtual_city_engine/test_house_tiles.py` (eight of its tests check this function).
-3. **The training windows** (new function; put it in `virtual_city_engine/weather_lstm.py`):
+   - Test: `pytest dream_city/tests/test_house_tiles.py` (eight of its tests check this function).
+3. **The training windows** (new function; put it in `dream_city/weather/weather_lstm.py`):
    - Signature: `training_windows(values, window, stride)`.
    - Spec: cut an (hours × columns) array into overlapping windows of `window + 1` consecutive hours, one starting every `stride` hours. Return a (n_windows, window + 1, columns) array. Never let a window run past the end.
    - Then compare with how `train_network` picks its windows (`starts[:, None] + torch.arange(window + 1)`), and say why it uses random starts instead.
    - Write the test yourself: 10 hours, window 3, stride 2 → 4 windows, the first [0, 1, 2, 3].
-4. **`mae` and `rmse`** in `virtual_city_engine/demand_model.py`.
+4. **`mae` and `rmse`** in `dream_city/electricity_use/electricity_demand_mlp.py`.
    - Spec: MAE = mean |y − ŷ| and RMSE = √mean (y − ŷ)², each returned as one float, for arrays or Series.
-   - Test: `pytest tests/virtual_city_engine/test_demand_model.py -k metrics`.
-   - Then answer: when is RMSE = MAE exactly? And extend both to skip rows where either value is NaN (`train_demand.py` must never pass NaNs today: why not?).
-5. **The seasonal-naive baseline**, `seasonal_naive` in `scripts/train_demand.py`.
+   - Test: `pytest dream_city/tests/test_electricity_demand_mlp.py -k metrics`.
+   - Then answer: when is RMSE = MAE exactly? And extend both to skip rows where either value is NaN (`train_electricity_demand_mlp.py` must never pass NaNs today: why not?).
+5. **The seasonal-naive baseline**, `seasonal_naive` in `dream_city/electricity_use/train_electricity_demand_mlp.py`.
    - Spec: ŷ_t = y_{t−168}, aligned to the test index, NaN where there is no week of history.
    - Then explain why it isn't an engine candidate.
 
