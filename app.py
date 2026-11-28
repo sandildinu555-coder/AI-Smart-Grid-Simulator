@@ -1,18 +1,18 @@
 """Dream City: a Houston suburb on a smart grid. Run:  python app.py
 
 The Pygame window only draws. Everything it shows comes from the engine side
-(src/smart_grid): the Virtual City Engine (weather, every house tile's demand,
+(dream_city/, smart_grid_ai/, bridge/control_room/): the Virtual City Engine (weather, every house tile's demand,
 rooftop solar and net load, the facilities), the sky, the city layout in
-config/city.yaml, and the live grid (src/smart_grid/control_room/):
+dream_city/settings/city.yaml, and the live grid (bridge/control_room/):
 
     city engine (world) -> meters -> grid brain -> commands -> equipment (world)
                         -> frequency and flows -> the screen
 
 The brain runs every simulated second, with 0.1 s physics steps, exactly like
-scripts/run_brain_scenarios.py. If a frame can't fit all those seconds (a high
+bridge/run_stress_tests.py. If a frame can't fit all those seconds (a high
 speed), the clock slows itself down and the screen says "brain-limited speed".
 
-Two modes (Control Panel tab; smart_grid/virtual_city_engine/modes.py):
+Two modes (Control Panel tab; dream_city/run_modes.py):
   REPLAY  (the default) recorded Houston data, 1 Jan 2022 - 31 Dec 2024
   LIVE    from the laptop's clock now, on LSTM weather
 SCENARIO is shown but "coming soon". Time is controlled only from the Control Panel tab.
@@ -20,7 +20,7 @@ Neither mode has weather sliders: the real city runs on its own weather. The
 Control Panel reads out the weather, the brain's forecast, today's energy and
 the plan; the Graphs tab is one scrollable page of the last 24 simulated hours.
 Its CONTROLS button opens the what-if window: APPLY re-runs those 24 hours on a
-COPY of the world and the brain with other weather (control_room/what_if.py);
+COPY of the world and the brain with other weather (bridge/control_room/what_if.py);
 the graphs then show only the what-if until RESET TO REAL VALUES.
 """
 
@@ -31,26 +31,26 @@ from datetime import datetime, timedelta
 import numpy as np
 import pygame
 
-from ui.camera import Camera
-from smart_grid.core.astronomy import moon_state, sky_phase
-from smart_grid.core.city import HouseTile
-from smart_grid.core.conditions import LiveWeather
-from smart_grid.core.site import load_replay_start, load_site
-from smart_grid.core.sky import SkyModel
-from smart_grid.control_room.brain_feed import LiveFeed, replay_data
-from smart_grid.control_room.live_grid import LiveGrid
-from smart_grid.control_room.what_if import WhatIfGrid
-from smart_grid.grid_brain.brain_data import load_brain_config
-from smart_grid.virtual_city_engine.engine import VirtualCityEngine
-from smart_grid.virtual_city_engine.modes import LIVE, ModeController
-from ui.city_view import CityView
-from ui.control_panel import ControlPanel
-from ui.controls_window import ControlsWindow
-from ui.graphs import GraphsView
-from ui.grid_panels import draw_battery_bar, draw_grid_panel, equipment_items, frequency_state, MODE_COLOUR
-from ui.lighting import lighting_for
-from ui.sky_panel import SkyPanel, draw_compass
-from ui.weather_fx import CloudShadows, Precipitation
+from dream_city.city_drawing.camera import Camera
+from dream_city.time_and_sky.sun_and_moon import moon_state, sky_phase
+from dream_city.town_map.city_layout import HouseTile
+from dream_city.weather.live_weather import LiveWeather
+from dream_city.time_and_sky.town_location import load_replay_start, load_site
+from dream_city.time_and_sky.sunlight import SkyModel
+from bridge.control_room.ai_data_feed import LiveFeed, replay_data
+from bridge.control_room.live_grid import LiveGrid
+from bridge.control_room.what_if import WhatIfGrid
+from smart_grid_ai.ai_data_loader import load_brain_config
+from dream_city.city_engine import VirtualCityEngine
+from dream_city.run_modes import LIVE, ModeController
+from dream_city.city_drawing.city_view import CityView
+from bridge.screens.control_panel import ControlPanel
+from bridge.screens.controls_window import ControlsWindow
+from bridge.screens.graphs import GraphsView
+from bridge.screens.grid_panels import draw_battery_bar, draw_grid_panel, equipment_items, frequency_state, MODE_COLOUR
+from dream_city.city_drawing.day_night_lighting import lighting_for
+from dream_city.city_drawing.sky_panel import SkyPanel, draw_compass
+from dream_city.city_drawing.weather_effects import CloudShadows, Precipitation
 
 
 WINDOW_WIDTH = 1280
@@ -58,7 +58,7 @@ WINDOW_HEIGHT = 800
 FPS = 60
 MAX_FRAME_SECONDS = 0.25     # one frame never moves the clock by more than this much real time
 CATCH_UP_FRAME_S = 0.3       # while a what-if re-runs 24 h, each frame gives it this much time x its
-                             # budget fraction (config/grid.yaml app.what_if_budget_fraction)
+                             # budget fraction (bridge/settings/grid.yaml app.what_if_budget_fraction)
 NOMINAL_FREQUENCY_HZ = 60.0
 
 DRAG_THRESHOLD = 5           # pixels a press must move before it counts as a drag
@@ -177,7 +177,7 @@ def building_items(building, state, grid=None):
         items.append(("Electricity demand", format_power(state.facilities_kw[building.id])))
         items.append(("Source", "Dream City dataset (recorded)" if state.mode == "replay" else "demand model"))
     elif building.id == "data_center":
-        # From its physics formula this hour (virtual_city_engine/data_center.py).
+        # From its physics formula this hour (dream_city/electricity_use/data_center_power.py).
         dc = state.data_center
         cooling = format_power(dc["cooling_kw"]) if dc["cooling_kw"] > 0 else "free (chillers off)"
         items += [("Total power", format_power(dc["total_kw"])),
@@ -227,7 +227,7 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
     view        open on "city", "graphs" or "control"
     select      a building id to select at start, e.g. "homes_07"
     start       developer option: open REPLAY at this Houston time instead of
-                config/city.yaml's replay_start, e.g. "2024-07-08 08:00"
+                dream_city/settings/city.yaml's replay_start, e.g. "2024-07-08 08:00"
                 (pressing REPLAY in the app still goes back to replay_start)
     mode        "replay" (the default: recorded data) or "live" (the laptop's clock)
     generator   LIVE's weather: "lstm" (the default) or "analog" (analog days, for comparisons)
@@ -238,7 +238,7 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
                 "cloud=80,dtemp=+8" (dtemp: a change from the real temperature; temp: a value)
     apply       with controls: press APPLY at once (the what-if re-runs, then the graphs show it)
     """
-    # Where and when: Dream City, Houston (config/city.yaml).
+    # Where and when: Dream City, Houston (dream_city/settings/city.yaml).
     site = load_site()
     replay_start = load_replay_start()
     try:
@@ -271,7 +271,7 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
         pygame.display.flip()
         pygame.event.pump()
 
-    # The city comes from config/city.yaml (the engine read the same file); the view only draws it.
+    # The city comes from dream_city/settings/city.yaml (the engine read the same file); the view only draws it.
     city = engine.city
 
     # The sky, the live weather (the engine's hours plus the Control Panel sliders)
@@ -283,7 +283,7 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
     tile_sun = {}
 
     # REPLAY / LIVE: the clock, the engine's mode and the sliders as engine
-    # overrides (smart_grid/virtual_city_engine/modes.py). The app opens on REPLAY.
+    # overrides (dream_city/run_modes.py). The app opens on REPLAY.
     modes = ModeController(engine, live, replay_start, generator_kind=generator, busy=show_busy)
     simulation_clock = modes.clock
     if mode == "live":
@@ -292,8 +292,8 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
         # Developer option: this run's REPLAY opens at another recorded hour.
         simulation_clock.jump_to(datetime.fromisoformat(start))
 
-    # THE LIVE GRID: the brain and the equipment, second by second (src/smart_grid/control_room/).
-    # REPLAY: the brain reads data_for_brain/. LIVE: the world builds the same tables from the
+    # THE LIVE GRID: the brain and the equipment, second by second (bridge/control_room/).
+    # REPLAY: the brain reads smart_grid_ai/data_for_the_ai/. LIVE: the world builds the same tables from the
     # generated year (LiveFeed). The brain only ever gets those tables and the meters.
     brain_config = load_brain_config()
     show_busy("Loading the grid brain's meter log and forecaster...")
@@ -589,7 +589,7 @@ def main(max_frames=None, screenshot=None, view="city", select=None, start=None,
         state = engine.state_at(now_utc)
 
         # Light the city as a sunny spot; on a partly cloudy day the moving
-        # cloud shadows are drawn over it (ui/weather_fx.py, ui/lighting.lighting_for).
+        # cloud shadows are drawn over it (dream_city/city_drawing/weather_effects.py, day_night_lighting.lighting_for).
         lighting = lighting_for(conditions, moon, simulation_clock.hour)
 
         today = conditions.local.date()

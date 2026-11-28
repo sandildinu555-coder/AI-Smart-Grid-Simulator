@@ -1,0 +1,188 @@
+# The grid brain's rules: Sandil's algorithm. Every tunable number of the brain lives here.
+#
+# THE BIG RULE: the brain is a power company running a city it cannot see inside.
+# It reads ONLY:
+#   smart_grid_ai/data_for_the_ai/      its meter log, area meters and weather forecasts
+#                                       (written on the city's side by bridge/export_meter_log.py)
+#   smart_grid_ai/settings/brain.yaml   this file: its own rules
+#   bridge/settings/grid.yaml           the datasheets of its own equipment (stage 3)
+# It never reads dream_city/settings/city.yaml and never imports the city's code:
+# smart_grid_ai/tests/test_black_box_rule.py fails if it does.
+
+# Where the utility operates: a power company knows its own clock and calendar.
+site:
+  timezone: America/Chicago
+
+# Its data, in this folder (relative to the project root).
+data:
+  folder: smart_grid_ai/data_for_the_ai
+  meter_log: meter_log_hourly.csv
+  area_meters: area_meters_hourly.csv          # for locating faults ONLY, never for forecasting
+  weather_forecast: weather_forecast.csv
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Algorithm 1: forecast the next 24 hourly values of nuclear_needed_kw
+# (smart_grid_ai/nuclear_forecaster/nuclear_forecaster.py, smart_grid_ai/nuclear_forecaster/train_nuclear_forecaster.py)
+# ─────────────────────────────────────────────────────────────────────────────
+nuclear_forecast:
+  issue_hour_local: 0          # every day at 00:00 Houston time
+  history_hours: 168           # it looks back one week (the same hour last week is the key lag)
+  horizon_hours: 24            # and forecasts 00:00 .. 23:00
+  # Split by time, no shuffling (Houston-time issue dates, both ends included).
+  # Training starts on 8 Jan 2022 because the first week is needed as history.
+  split:
+    train: ["2022-01-08", "2023-10-31"]
+    validation: ["2023-11-01", "2023-12-31"]   # stops training early; half of the winner's score
+    test: ["2024-01-01", "2024-12-31"]         # judged once; 2024 never chooses
+  january_check: ["2024-01-01", "2024-01-14"]  # the first two weeks after the data center's New Year step
+  # The New Year backtest: the same setup one year earlier. Each contestant is
+  # trained again on 2022 only (stopped early on Nov-Dec 2022) and scored on
+  # Jan-Feb 2023, which holds the data center's 10 -> 15 MW step.
+  # WHY: Nov-Dec 2023 contains no New Year step, so on its own it picked a
+  # level model that fails 2024 (docs/decisions.md, stage 2). A validation set
+  # has to look like what the model will face; this one does, and it uses no 2024 data.
+  backtest:
+    train: ["2022-01-08", "2022-10-31"]
+    validation: ["2022-11-01", "2022-12-31"]
+    score: ["2023-01-01", "2023-02-28"]
+    january_check: ["2023-01-01", "2023-01-14"]
+  # The winner: the lowest mean of the two MAEs (validation months and New Year backtest).
+  # Standard degree-hour base temperatures: below 18 C buildings heat, above 24 C they cool.
+  # (Building physics every utility uses for load forecasting, not the city's model.)
+  heating_below_c: 18.0
+  cooling_above_c: 24.0
+  seed: 2026                   # same seed, same trained models
+  boosting:                    # scikit-learn HistGradientBoostingRegressor
+    learning_rate: 0.05
+    max_iter: 3000
+    max_leaf_nodes: 31
+    min_samples_leaf: 20
+    l2_regularization: 1.0
+    n_iter_no_change: 100      # stop when the validation months haven't improved for 100 trees
+  mlp:                         # PyTorch, the same features as boosting
+    hidden: [128, 64]
+    dropout: 0.1
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    batch_size: 256
+    max_epochs: 400
+    patience: 40               # stop when the validation MAE hasn't improved for 40 epochs
+  lstm:                        # PyTorch seq2seq: encoder reads 168 h, decoder writes 24 h
+    hidden: 64
+    dropout: 0.1
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    batch_size: 32
+    max_epochs: 300
+    patience: 40
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Algorithm 2: the control algorithm (smart_grid_ai/control_algorithm/control_algorithm.py)
+# ─────────────────────────────────────────────────────────────────────────────
+controller:
+  # LOOP A, the planner: once a day at 00:00, the forecast becomes a plan.
+  planner:
+    normal_days: 28               # an area's "normal" for an hour = the median of the last 28 days at that hour
+    # HOW MANY REACTOR MODULES run today. Starting or stopping one takes hours (bridge/settings/grid.yaml
+    # start_hours), so only the planner decides it, once a day. One module is enough when the day's
+    # forecast peak, plus this margin, fits in one module's rating.
+    # WHY run one when possible: the floor halves (13.8 MW instead of 27.6 MW), so far less rooftop
+    # solar has to be switched off at midday.
+    one_module_margin: 0.10       # ASSUMPTION: 10 % on top of the forecast peak: the 2024 forecaster's
+                                  # 99th-percentile miss is 2.9 MW, about 10 % of one module
+
+  # THE BATTERY'S RULES (the brain's own, softer than the datasheet's hard 10-90 %).
+  # WHY these rules: a lithium-ion battery ages fastest when it SITS at a high state of charge
+  # (and when it is driven deep). It does NOT need to be cycled to stay healthy. So it rests
+  # in the middle, keeps a reserve for emergencies, and is charged high only just before a
+  # planned need.
+  battery:
+    rest_band: [0.50, 0.60]       # ASSUMPTION: when nothing is happening the planner brings it back here
+                                  # (room to give AND to take, and gentle on the cells)
+    normal_floor: 0.30            # never planned or used below this: the last 30 % is the emergency reserve
+    emergency_floor: 0.10         # only in an EMERGENCY may it go down to the hard 10 % limit
+    normal_ceiling: 0.80          # it may soak up surplus solar up to 80 %; above that only in an
+                                  # emergency (the hard maximum stays 90 %, bridge/settings/grid.yaml)
+    before_peak: 0.80             # the brief: charge up before the evening peak (the most dangerous hours:
+                                  # the need is highest and the reactor has the least room left)
+    charge_hours: 3               # spread that charge over the 3 hours before the forecast peak
+    keep_high_hours: 6            # ASSUMPTION: solar soaked up in the 6 hours before the peak is KEPT for
+                                  # the peak (not sent back down to the rest band first: that would
+                                  # waste 12 % of it in a pointless round trip)
+    hold_minutes: 60              # ASSUMPTION: when the reactor can NEVER cover the load (a module tripped,
+                                  # or the plant is too small), the battery carries the gap only while it
+                                  # would last at least 60 more minutes; then the data center is paused.
+                                  # WHY: pausing training costs nothing but time; an empty battery
+                                  # costs the next event
+
+  # LOOP B, the dispatcher: every second.
+  dispatcher:
+    error_time_constant_s: 120    # ASSUMPTION: the reactor follows the forecast's miss smoothed over ~2 min;
+                                  # faster wiggles stay with the battery and the flywheels
+    frequency_bias_mw_per_hz: 10  # ASSUMPTION: a small push home when the frequency drifts (like a grid's AGC)
+    battery_deadband_mw: 0.2      # ASSUMPTION: gaps smaller than this stay with the lead flywheel bank
+    reserve_threshold_mw: 2.0     # ASSUMPTION: the reserve banks get a setpoint only for gaps bigger than this
+    # THE ENERGY CHAIN after any event: the BATTERY refills the flywheels back to their 70 %
+    # (only while the battery is above its 30 % normal floor; below it the flywheels wait), and
+    # the grid (the reactor, or surplus solar) refills the battery. NEVER flywheel -> battery:
+    # a bank above 70 % gives its extra back only while the battery isn't charging.
+    # WHY this order: the flywheels must be ready for the NEXT second's event; the battery has
+    # minutes of energy to spare; the reactor is the slow, cheap source behind them both.
+    lead_band: [0.65, 0.75]       # ASSUMPTION: the LEAD bank may drift 65-75 %. Outside it, the brain brings it
+                                  # back to 70 % THROUGH THE GRID: the reactor's setpoint moves (or solar is
+                                  # curtailed), and the battery doesn't charge while the lead gives back.
+                                  # WHY: the lead answers every wiggle; small leftovers add up, and a lead
+                                  # stuck at 85 % has little room left to absorb the next surplus
+    flywheel_restore_time_s: 300  # ASSUMPTION: when calm, bring each bank back to its 70 % over ~5 minutes...
+    flywheel_restore_max_fraction: 0.2   # ...using at most 20 % of its rating
+    flywheel_rest_until_speed: 0.60   # ASSUMPTION: a bank that reached its 55 % low warning rests (gives
+                                      # nothing) until it is back above 60 %. WHY the gap: a bank hovering
+                                      # at exactly 55 % would switch on and off every second
+    flywheel_absorb_again_speed: 0.90 # ...and one that reached its 95 % warning absorbs again only below 90 %
+    soc_restore_time_s: 1800      # ASSUMPTION: when calm, move back into the planned band over ~30 minutes
+
+  # The SAFETY LIMITS come from bridge/settings/grid.yaml (frequency safe band, flywheel speed band,
+  # battery 10-90 % and its rating). These alarms make the brain act BEFORE a limit is reached.
+  safety:
+    frequency_alarm_hz: [59.6, 60.4]   # ASSUMPTION: shed (or cut) here, 0.1 Hz inside the safe band
+    alarm_seconds: 2                   # ...when the frequency stays outside the alarm for 2 s
+  # The brain's own state, shown to the operators (and used for the battery's floor):
+  #   EMERGENCY  a module has tripped, the frequency is outside the alarm band, the brain is
+  #              cutting load (or the reactor can't cover the load), or it isolated a fault in
+  #              the last calm_seconds. Stays on until calm_seconds of calm.
+  #   ALERT      the frequency is outside its normal band, solar is being curtailed, an area is
+  #              isolated (waiting for its repair), or a flywheel bank is resting.
+  #   NORMAL     everything else.
+
+  # LOCATE: the area whose live meter jumped abnormally.
+  anomaly:
+    window_s: 10                  # compare each meter with its own last 10 seconds
+    jump_kw: 1000                 # a jump of more than 1 MW within those seconds...
+    times_normal: 3.0             # ...that leaves the area at more than 3x its normal level for this hour
+    normal_floor_kw: 100          # "normal" is never taken below 100 kW (a tile exporting at noon reads ~0)
+    common_mode_areas: 5          # 5+ areas jumping together is the weather (a cloud), not a fault
+
+  # Who is cut, in which order (the brief).
+  priorities:
+    protected: [hospital, police, town_hall]   # never shed (they have backup generators if isolated)
+    school: school                             # disconnected ONLY if the school itself is the fault
+    data_center: data_center                   # flexible: pause training, then its own generators,
+                                               # BEFORE any homes are cut
+    mall: mall                                 # the first area to shed
+    arm_on_reactor_trip: [data_center]         # the remedial action scheme the brain keeps armed
+    arm_on_module_trip: [data_center]          # armed only while ONE module's output is more than the
+                                               # flywheels + battery + the other module's quick step can
+                                               # cover at once (re-checked every second)
+
+  shedding:
+    margin_mw: 0.5                # shed a little more than the gap
+    settle_s: 2                   # after a shed, wait 2 s to see its effect before shedding more
+    rotation_minutes: 15          # rotate shed house tiles (the same homes aren't always the ones cut)
+
+  restore:
+    calm_seconds: 30              # the frequency must sit in its normal band for 30 s first
+    gap_seconds: 30               # then one area at a time, 30 s apart
+    margin: 1.2                   # only if the slow units have 1.2x the area's expected load in room
+    reactor_window_s: 60          # "room" counts what the reactor can add within 60 s
+                                  # (and the running modules must be able to carry it for good:
+                                  # an area is never brought back on borrowed battery energy)

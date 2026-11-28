@@ -1,0 +1,72 @@
+# The Dream City dataset: hourly weather and electricity use for 2,000 houses
+# and five facilities in Houston, Texas, 2022-2024.
+#
+# Read by dream_city/data_to_train_the_city/build_dataset.py, which writes
+# dream_city/data_to_train_the_city/clean_dataset/dream_city_hourly_2022_2024.csv (see dream_city/data_to_train_the_city/README.md).
+# The town's location and time zone live in dream_city/settings/city.yaml (site:); this file
+# holds only what is specific to building the dataset.
+
+ercot_weather_zone: COAST    # Houston ZIPs map to COAST (ERCOT Appendix D)
+
+# One row per hour, from the first to the last hour of these Houston-time
+# (Central) calendar years. The build turns them into UTC hours; each row's
+# timestamp is the START of its hour.
+period_local:
+  start: "2022-01-01 00:00"
+  end: "2024-12-31 23:00"
+
+# Train on 2022-2023, test on 2024 (Houston-time dates, both ends included).
+# Every number the build FITS from the data (scale constants, the residential
+# mix) uses the train dates only, so nothing from 2024 leaks into training.
+split:
+  train: ["2022-01-01", "2023-12-31"]
+  test: ["2024-01-01", "2024-12-31"]
+
+houses:
+  count: 2000
+  # The average COAST house is a blend of ERCOT's two residential profiles:
+  #   RESLOWR = low winter ratio (little electric heating)
+  #   RESHIWR = high winter ratio (electric heating)
+  # weighted by how many COAST homes ERCOT puts on each
+  # (Profile Type Counts snapshots taken inside the TRAIN dates).
+  profiles: [RESLOWR, RESHIWR]
+  # The blend sets the SHAPE; this sets the yearly LEVEL (like the facilities).
+  # EIA Texas average home 1,146 kWh/month (table 5A, 2023) = 13,752 kWh/yr,
+  # x 1.0069 for Houston's weather vs Dallas-Fort Worth's = 13,847 kWh per house
+  # per year. The factor is a degree-day fit on the TRAIN years 2022-2023 only
+  # (dream_city/data_to_train_the_city/validate_dataset.py, check 1). It was 1.0166 when 2024 - Houston's
+  # hottest year on record - was wrongly included.
+  kwh_per_house_year: 13847
+
+# Each facility: SIZE from floor area x EIA CBECS 2018 electricity intensity
+# (Table C22, mean kWh per square foot per year), SHAPE from the ERCOT COAST
+# business profile whose load factor (average / peak) fits how it runs.
+#   BUSHILF  = load factor above 0.60 (runs around the clock)
+#   BUSMEDLF = load factor 0.40 to 0.60
+#   BUSLOLF  = load factor below 0.40 (weekday daytime only)
+facilities:
+  - id: hospital
+    cbecs_row: Inpatient health care
+    area_ft2: 100000           # community hospital, about 50 beds
+    kwh_per_ft2_year: 28.8
+    ercot_profile: BUSHILF     # 24/7
+  - id: police
+    cbecs_row: Fire or police station
+    area_ft2: 10000
+    kwh_per_ft2_year: 12.8
+    ercot_profile: BUSHILF     # 24/7 dispatch and cells
+  - id: school
+    cbecs_row: Elementary school
+    area_ft2: 70000            # about 600 pupils
+    kwh_per_ft2_year: 8.4
+    ercot_profile: BUSLOLF     # weekday daytime
+  - id: town_hall
+    cbecs_row: Government office
+    area_ft2: 20000
+    kwh_per_ft2_year: 12.8
+    ercot_profile: BUSMEDLF    # office hours plus a steady base load
+  - id: mall
+    cbecs_row: Strip shopping center
+    area_ft2: 120000           # neighbourhood strip center, not a regional mall
+    kwh_per_ft2_year: 20.6
+    ercot_profile: BUSMEDLF    # open long hours, 7 days a week

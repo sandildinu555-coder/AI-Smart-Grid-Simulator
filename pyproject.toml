@@ -1,8 +1,10 @@
 # Project metadata and tool settings, read by pip and pytest.
 
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+# hatchling: `pip install -e .` makes the three parts importable from any folder
+# without writing a *.egg-info folder into the project.
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [project]
 name = "smart-grid"
@@ -10,10 +12,12 @@ version = "0.1.0"
 description = "Dream City: an AI smart grid simulator for a Houston suburb"
 requires-python = ">=3.12"
 
-# The engine package lives in src/smart_grid/.
-[tool.setuptools.packages.find]
-where = ["src"]
+# The project's three parts, each a package at the top of the project folder.
+[tool.hatch.build.targets.wheel]
+packages = ["dream_city", "smart_grid_ai", "bridge"]
 
 [tool.pytest.ini_options]
-# Lets tests import the top-level ui/ package and the old root modules.
+# Each part has its own tests/ folder.
+testpaths = ["dream_city/tests", "smart_grid_ai/tests", "bridge/tests"]
+# The project folder on the path, so the tests can also reach app.py.
 pythonpath = ["."]

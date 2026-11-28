@@ -22,3 +22,15 @@ models/
 # The grid brain's data: its meter log, area meters and weather forecasts.
 # Rebuilt from the dataset by scripts/export_meter_log.py, never committed.
 data_for_brain/
+
+# ── The same data and models in their new places (CLAUDE.md rule 5: never committed) ──
+# Dream City's downloads and its built dataset: rebuilt by
+# dream_city/data_to_train_the_city/build_dataset.py. Its README.md and figures/ ARE committed.
+dream_city/data_to_train_the_city/raw_downloads/
+dream_city/data_to_train_the_city/clean_dataset/
+# Trained models: rebuilt by each folder's train_*.py script.
+dream_city/weather/trained_model/
+dream_city/electricity_use/trained_model/
+smart_grid_ai/nuclear_forecaster/trained_model/
+# The AI's only data: rebuilt from the dataset by bridge/export_meter_log.py.
+smart_grid_ai/data_for_the_ai/
