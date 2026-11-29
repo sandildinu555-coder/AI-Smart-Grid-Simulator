@@ -169,7 +169,7 @@ house_tiles:
     high: 1.2
     seed: 2026
   panel_kw_per_home:       # rooftop solar on its roofs, kW DC per home
-    low: 5.0               # mean 6 kW, the CLAUDE.md spec
+    low: 5.0               # mean 6 kW, the project brief's spec
     high: 7.0
     seed: 2027
   feeder:

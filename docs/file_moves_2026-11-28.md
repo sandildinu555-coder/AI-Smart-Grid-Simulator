@@ -167,6 +167,7 @@ Each test file is named after the file it tests.
 
 | Old place | New place |
 | --- | --- |
+| `CLAUDE.md` | `docs/PROJECT_BRIEF.md` (renamed later the same day) |
 | `data_for_city/README.md` | `dream_city/data_to_train_the_city/README.md` |
 | `data_for_city/figures/dream_city_week_january.png` | `dream_city/data_to_train_the_city/figures/dream_city_week_january.png` |
 | `data_for_city/figures/dream_city_week_july.png` | `dream_city/data_to_train_the_city/figures/dream_city_week_july.png` |

@@ -9,7 +9,7 @@ __pycache__/
 .env.*
 !.env.example
 
-# Data and trained models (CLAUDE.md rule 5: never committed).
+# Data and trained models (docs/PROJECT_BRIEF.md, architecture rule 5: never committed).
 # Dream City's downloads and its built dataset: rebuilt by
 # dream_city/data_to_train_the_city/build_dataset.py. Its README.md and figures/ ARE committed.
 dream_city/data_to_train_the_city/raw_downloads/

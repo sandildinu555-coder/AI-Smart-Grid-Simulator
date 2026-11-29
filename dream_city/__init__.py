@@ -24,6 +24,6 @@ the two talk only through bridge/city_ai_messages.py.
 Rules:
 - Never imports smart_grid_ai, and from bridge only bridge.city_ai_messages
   (smart_grid_ai/tests/test_black_box_rule.py fails if it does).
-- Only city_drawing/ imports Pygame (architecture rule 1 in CLAUDE.md).
+- Only city_drawing/ imports Pygame (architecture rule 1 in docs/PROJECT_BRIEF.md).
 - Anything fitted from data is fitted on the training years (2022-2023) only.
 """

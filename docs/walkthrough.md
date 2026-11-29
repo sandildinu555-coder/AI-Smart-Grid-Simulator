@@ -300,7 +300,7 @@ The app draws it: the header, the tile inspector, the grid summary and the Contr
 **Questions.**
 1. Why a *ratio* (recorded × model ÷ model) instead of simply the model's prediction when a slider moves?
 2. What would go wrong if the cache key left out the overrides? And if it left out the mode?
-3. dP is about +7 MW on a sunny June afternoon. What would the grid brain have to do with that surplus, given the components in CLAUDE.md?
+3. dP is about +7 MW on a sunny June afternoon. What would the grid brain have to do with that surplus, given the components in docs/PROJECT_BRIEF.md?
 
 ---
 

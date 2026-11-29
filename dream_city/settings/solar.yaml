@@ -104,7 +104,7 @@ string_inverter: solaredge_se6000h_s440
 fleet:
   seed: 2026                 # same seed = same town every run
 
-  # System size per home. CLAUDE.md city spec: 6 kW. (US median was 7.2 kW
+  # System size per home. Project brief (docs/PROJECT_BRIEF.md) city spec: 6 kW. (US median was 7.2 kW
   # in 2024, LBNL Tracking the Sun / Distributed Solar 2025 Data Update.)
   target_dc_kw_per_home: 6.0
 

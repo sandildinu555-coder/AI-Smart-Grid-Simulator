@@ -1,6 +1,6 @@
 # Smart Grid Project – Project Plan
 
-> This file is the project brief for Claude Code. Read all of it before touching any code. It comes from Sandil's planning sessions with Claude, so it is the source of truth for what we are building and how to work with Sandil.
+> The project brief: what Dream City is, how its grid brain works, the maths behind it and how the code is organised. It is the source of truth for what is being built and how the work is done. Read all of it before touching any code.
 
 ## Vision
 
@@ -9,7 +9,7 @@ A SimCity-style app of **Dream City**, a simulated suburb of Houston, Texas. An 
 ## The city
 
 - 2,000 houses with rooftop solar, shown as 20 tiles (each tile = 100 homes)
-- Nuclear plant for 24/7 baseload: two small modular reactors (SMR) of 28.2 MW each (56.4 MW, sized by `scripts/size_grid.py` to cover LIVE 2026 with zero solar). The daily planner runs one module on low-demand days
+- Nuclear plant for 24/7 baseload: two small modular reactors (SMR) of 28.2 MW each (56.4 MW, sized by `bridge/size_equipment.py` to cover LIVE 2026 with zero solar). The daily planner runs one module on low-demand days
 - AI data center that grows in steps (10 → 15 → 20 MW in 2022–2024, then 25 and 30 MW); its power is a physics formula of the temperature
 - Hospital, police, school, town hall, shopping mall
 - Flywheels (seconds: 26 MW in 3 banks, 16,000 rpm rotors), a battery (minutes to hours: 10 MW / 20 MWh), plus nuclear ramp-up (slow)
@@ -21,7 +21,7 @@ A SimCity-style app of **Dream City**, a simulated suburb of Houston, Texas. An 
 
 ## Emergency response
 
-These rules are built into `grid_brain/control_algorithm.py` (stage 4).
+These rules are built into `smart_grid_ai/control_algorithm/control_algorithm.py` (stage 4).
 
 1. Isolate the faulty part, even a protected building; it then runs on its own generators.
 2. Cover the gap: flywheels (seconds), then the battery (minutes), then the reactor ramping up.
@@ -35,7 +35,7 @@ These rules are built into `grid_brain/control_algorithm.py` (stage 4).
 
 ## Data
 
-The Dream City dataset: three real years (2022-2024) of hourly Houston weather (NASA POWER) and electricity use (ERCOT Coast load profiles scaled to the town), described in data_for_city/README.md. Train on 2022-2023, test on 2024: split by time so every split covers all seasons, and nothing from 2024 is used in any training or fitting. A weather generator makes new realistic years on top.
+The Dream City dataset: three real years (2022-2024) of hourly Houston weather (NASA POWER) and electricity use (ERCOT Coast load profiles scaled to the town), described in dream_city/data_to_train_the_city/README.md. Train on 2022-2023, test on 2024: split by time so every split covers all seasons, and nothing from 2024 is used in any training or fitting. A weather generator makes new realistic years on top.
 
 ## ML models
 
@@ -68,15 +68,15 @@ Concept and math first, then build together with every block explained, then an 
 1. Learn the Virtual City Engine build from docs/walkthrough.md, step by step, answering its questions and redoing its drills (season_for, normalize_size_factors, the training windows, MAE/RMSE, the baseline).
 2. Hand calculations: RoCoF, sun elevation, flywheel energy fraction, city sizing.
 3. The grid brain is built: stages 1–5 on branch `feature/grid-brain`. Learn it from:
-   - `docs/forecast_report.md`, `docs/brain_report.md` and `docs/decisions.md` (the five stage entries);
+   - `smart_grid_ai/nuclear_forecaster/report/forecast_report.md`, `bridge/stress_test_results/stress_test_report.md` and `docs/decisions.md` (the five stage entries);
    - `docs/learning_log.md`.
 4. Next for the brain:
    - ML anomaly detection for the sneaky events (cyber attacks, fake meters);
    - the headline experiment: shift data center training into the sunny hours that are curtailed today.
 
-## Full brief for Claude Code
+## Full brief
 
-This section explains the project from zero, so a new Claude Code session can work on it without seeing the planning chat. Read it fully before touching code.
+This section explains the project from zero, for anyone new to it. Read it fully before touching code.
 
 ### The problem
 
@@ -102,11 +102,11 @@ Why flywheel plus small battery instead of a big battery: big batteries are expe
 | Location | Houston, Texas (29.76° N, 95.37° W), US Central time |
 | Grid frequency | 60 Hz nominal |
 | Houses | 2,000, each with 6 kW rooftop solar; drawn as 20 tiles of 100 homes |
-| Nuclear | Two small modular reactors (SMR) of **28.2 MW** each: LIVE 2026's peak with zero solar (48.9 MW) × 1.15, shared (`scripts/size_grid.py`). Each: never below 50 % of its rating, ramps 5 %/min, quick 10 % steps, steam bypass for fast cuts, its own turbine inertia. Starting a module takes ~6 h, so only the daily planner decides how many run (one when the forecast peak × 1.1 fits in one) |
-| Data center | Servers (IT): 10 MW in 2022, 15 MW in 2023, 20 MW in 2024, 25 MW in 2025, 30 MW in 2026 (`config/city.yaml` data_center:). Power = IT + cooling + overheads, a formula of the temperature |
+| Nuclear | Two small modular reactors (SMR) of **28.2 MW** each: LIVE 2026's peak with zero solar (48.9 MW) × 1.15, shared (`bridge/size_equipment.py`). Each: never below 50 % of its rating, ramps 5 %/min, quick 10 % steps, steam bypass for fast cuts, its own turbine inertia. Starting a module takes ~6 h, so only the daily planner decides how many run (one when the forecast peak × 1.1 fits in one) |
+| Data center | Servers (IT): 10 MW in 2022, 15 MW in 2023, 20 MW in 2024, 25 MW in 2025, 30 MW in 2026 (`dream_city/settings/city.yaml` data_center:). Power = IT + cooling + overheads, a formula of the temperature |
 | Critical loads | Hospital, police, town hall: backup generators, never shed |
 | Other loads | School (never shed unless it is the fault), shopping mall |
-| Storage | Flywheels: **26 MW** in 3 banks (lead 4 MW, two reserves of 11 MW), all spinning; speed 50–100 % of 16,000 rpm, normal 70 % (11,200 rpm). Battery: **10 MW / 20 MWh**; the brain keeps it at 50–60 % at rest, never below 30 % except in an emergency (10 %), and above 80 % only just before a planned need. After an event the battery refills the flywheels and the grid refills the battery; the grid also covers the flywheels' standby losses, keeps the lead bank within 65–75 %, and the reactor never runs above the need to park energy in a battery that is already at its target. Every datasheet number is in `config/grid.yaml`, the battery rules in `config/brain.yaml` |
+| Storage | Flywheels: **26 MW** in 3 banks (lead 4 MW, two reserves of 11 MW), all spinning; speed 50–100 % of 16,000 rpm, normal 70 % (11,200 rpm). Battery: **10 MW / 20 MWh**; the brain keeps it at 50–60 % at rest, never below 30 % except in an emergency (10 %), and above 80 % only just before a planned need. After an event the battery refills the flywheels and the grid refills the battery; the grid also covers the flywheels' standby losses, keeps the lead bank within 65–75 %, and the reactor never runs above the need to park energy in a battery that is already at its target. Every datasheet number is in `bridge/settings/grid.yaml`, the battery rules in `smart_grid_ai/settings/brain.yaml` |
 | Data | Three real years, 2022-2024 (Dream City dataset), plus generated years |
 
 Load priority when shedding:
@@ -267,9 +267,8 @@ Smart Grid Simulator/
 │   ├── screens/                # Pygame: control_panel, graphs, grid_panels, controls_window
 │   ├── stress_test_results/    # stress_test_report.md, logs/, figures/
 │   └── tests/
-├── docs/                       # decisions.md, learning_log.md, walkthrough.md, file_moves_2026-11-28.md,
-│                               # screenshots/
-└── CLAUDE.md
+└── docs/                       # PROJECT_BRIEF.md (this file), decisions.md, learning_log.md, walkthrough.md,
+                                # file_moves_2026-11-28.md, screenshots/
 ```
 
 ### The app (Pygame)
@@ -278,9 +277,9 @@ Three tabs at the top: City, Graphs, Control Panel.
 
 - City: animated day and night; click a house tile (100 homes) to see its homes, electricity demand, solar generation, panel size, sky above and size factor. Click the nuclear plant, the flywheel storage or the battery for their live numbers (modules running, setpoint, rpm and rad/s, charge against the 30 % reserve line). The GRID panel (bottom right) shows the frequency, every source, the demand, the balance and the brain's mode and last decision; the top bar shows the frequency. Scroll-wheel zoom; time is controlled only from the Control Panel.
 - Graphs: one scrollable page of the last 24 simulated hours, one point a minute, every chart on the same time axis: supply (stacked) and demand (houses, data center, utilities, total); nuclear vs setpoint with floor and rated lines, rooftop solar produced and curtailed, the three flywheel speeds; battery charge and battery current (kA, # ASSUMPTION 1,000 V DC bus); the grid frequency; the weather (temperature, clouds + sunlight, rain + snow, wind). CONTROLS (top right) opens the what-if window.
-- The what-if (`src/smart_grid/control_room/what_if.py`, `ui/controls_window.py`): the window shows the city in the chosen weather (cloud layer and shadows, rain, snow with white ground and roofs, haze/fog) and has TEMPERATURE, CLOUDS, WIND, RAIN and SNOW sliders (sunlight is a read-out). APPLY starts a COPY of the world and the brain from the live grid's snapshot ~24 h back (it saves one every 15 min) and re-runs to now in 30 s steps (the brain every 30 s, the fast loop at its settled value: `GridEquipment.coarse_step`), ~5 s, then follows the real clock. Temperature shifts every hour by the same difference (keeps day and night); clouds, rain, snow and wind are held. The graphs show only the what-if under a banner until RESET TO REAL VALUES. The real city, Control Panel and brain log never change (tested byte for byte).
-- The brain runs every simulated second with 0.1 s physics, like the stress tests (`src/smart_grid/control_room/live_grid.py`). If a frame can't keep up (a high speed), the clock slows itself and the screen says "brain-limited speed". The Control Panel shows the brain's last 5 decisions.
-- Control Panel has three modes, in this order: REPLAY | LIVE | SCENARIO. PAUSE, −, speed, + and RESET work in REPLAY and LIVE. The logic is in `src/smart_grid/virtual_city_engine/modes.py`. Below them, read-only: current weather, the brain's forecast vs actual, today's energy (MWh), the plan, and the brain's last 5 decisions (`src/smart_grid/control_room/grid_report.py`).
+- The what-if (`bridge/control_room/what_if.py`, `bridge/screens/controls_window.py`): the window shows the city in the chosen weather (cloud layer and shadows, rain, snow with white ground and roofs, haze/fog) and has TEMPERATURE, CLOUDS, WIND, RAIN and SNOW sliders (sunlight is a read-out). APPLY starts a COPY of the world and the brain from the live grid's snapshot ~24 h back (it saves one every 15 min) and re-runs to now in 30 s steps (the brain every 30 s, the fast loop at its settled value: `GridEquipment.coarse_step`), ~5 s, then follows the real clock. Temperature shifts every hour by the same difference (keeps day and night); clouds, rain, snow and wind are held. The graphs show only the what-if under a banner until RESET TO REAL VALUES. The real city, Control Panel and brain log never change (tested byte for byte).
+- The brain runs every simulated second with 0.1 s physics, like the stress tests (`bridge/control_room/live_grid.py`). If a frame can't keep up (a high speed), the clock slows itself and the screen says "brain-limited speed". The Control Panel shows the brain's last 5 decisions.
+- Control Panel has three modes, in this order: REPLAY | LIVE | SCENARIO. PAUSE, −, speed, + and RESET work in REPLAY and LIVE. The logic is in `dream_city/run_modes.py`. Below them, read-only: current weather, the brain's forecast vs actual, today's energy (MWh), the plan, and the brain's last 5 decisions (`bridge/control_room/grid_report.py`).
 - REPLAY (default): recorded weather and electricity plus the data center formula. Starts at `simulation.replay_start` (2022-01-01 00:00 Houston), and pressing REPLAY always restarts there. Pauses at the end of the data ("End of recorded data.").
 - LIVE: starts at the laptop's clock (shown in its own zone, with Houston's time beside it). Weather from the weather LSTM, electricity from the demand model plus the data center formula. `python app.py --mode live --generator analog` uses analog days instead, for comparisons.
 - Neither mode has weather sliders: the real city always runs on its own weather. Changing the weather is the what-if's job (on a copy).
@@ -294,7 +293,7 @@ Python, NumPy, pandas, Pygame, scikit-learn, PyTorch, pytest. Later: SQLite to l
 
 | Phase | Build | Sandil learns |
 | --- | --- | --- |
-| 0 | Walkthrough of existing code, CLAUDE.md, ROADMAP.md, city.yaml | Reading code, git |
+| 0 | Walkthrough of existing code, this brief, ROADMAP.md, city.yaml | Reading code, git |
 | 1 | Walking skeleton: engine.step() with fake numbers wired into the Pygame city | Separating engine and UI |
 | 2 | Real weather, solar and loads; five years of synthetic data | Solar geometry, randomness, pandas |
 | 3 | Grid physics: balance, swing equation, flywheel, battery, SMR ramp | Numerical ODEs, power systems |
@@ -306,7 +305,10 @@ Python, NumPy, pandas, Pygame, scikit-learn, PyTorch, pytest. Later: SQLite to l
 
 Headline result to aim for: how much smaller the battery can be when the brain shifts data center training into sunny hours.
 
-## Rules for Claude Code
+## Working rules
+
+How the project is built and learned:
+
 
 - Teach, don't just build. Sandil must be able to change any part alone in a technical interview.
 - Before each module, explain the concept and math, and ask Sandil to do the hand calculation first.
